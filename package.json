@@ -11,7 +11,8 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "start": "node dist/cli.js"
+    "start": "node dist/cli.js",
+    "smoke": "node examples/smoke-cli.mjs"
   },
   "keywords": [
     "hyperliquid",
