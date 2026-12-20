@@ -1,0 +1,49 @@
+{
+  "name": "hyperliquid-cli",
+  "version": "0.1.0",
+  "description": "TypeScript CLI for Hyperliquid perpetuals: live mids, L2 order book, markets, account state, open orders, fills, and dry-run-first order management via @siebly/hyperliquid-api.",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "hyperliquid-cli": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "start": "node dist/cli.js"
+  },
+  "keywords": [
+    "hyperliquid",
+    "hyperliquid-api",
+    "cli",
+    "typescript",
+    "nodejs",
+    "perpetuals",
+    "crypto",
+    "orderbook",
+    "trading-cli"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@siebly/hyperliquid-api": "^1.0.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.0"
+  },
+  "files": [
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/harbourlark/hyperliquid-cli.git"
+  },
+  "homepage": "https://github.com/harbourlark/hyperliquid-cli#readme",
+  "bugs": {
+    "url": "https://github.com/harbourlark/hyperliquid-cli/issues"
+  }
+}
