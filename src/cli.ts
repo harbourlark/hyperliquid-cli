@@ -10,14 +10,17 @@ import {
   executeUpdateLeverage,
   fetchAccount,
   fetchFills,
+  fetchFundingRanking,
   fetchMarkets,
+  fetchOrderBookMetrics,
+  fetchScreener,
   fetchMids,
   fetchOpenOrders,
   fetchOrderBook,
 } from "./commands.js";
 import { formatNum, formatPrice, formatUsd, renderTable } from "./format.js";
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 
 const HELP = `hyperliquid-cli v${VERSION}
 TypeScript CLI for Hyperliquid perpetuals powered by @siebly/hyperliquid-api.
@@ -29,6 +32,11 @@ PUBLIC MARKET COMMANDS (no key required)
   mids [--symbols BTC,ETH,SOL] [--limit 25]
   book <SYMBOL> [--depth 10]
   markets [--sort volume|oi|funding] [--limit 20]
+
+MARKET INTELLIGENCE COMMANDS (no key required, v0.2.0)
+  imbalance <SYMBOL> [--depth 20] [--bands 0.1,0.5,1]
+  funding [--side both|positive|negative] [--limit 20] [--min-volume 0] [--min-annualised 0]
+  screener [--sort volume|oi|turnover|change|funding|premium] [--limit 20] [--min-volume 0] [--min-oi 0] [--min-change 0]
 
 ACCOUNT COMMANDS (requires --address 0x... or HYPERLIQUID_ACCOUNT_ADDRESS)
   account [--address 0x...]
@@ -68,6 +76,12 @@ const VALUE_FLAGS = new Set([
   "size",
   "oid",
   "symbol",
+  "bands",
+  "side",
+  "min-volume",
+  "min-oi",
+  "min-annualised",
+  "min-change",
 ]);
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -118,10 +132,113 @@ function getNumberFlag(flags: Map<string, string | boolean>, key: string, fallba
   return num;
 }
 
+const BOOLEAN_FLAGS = new Set([
+  "help",
+  "version",
+  "json",
+  "testnet",
+  "live",
+  "post-only",
+  "reduce-only",
+  "isolated",
+]);
+
+const COMMAND_FLAGS: Record<string, readonly string[]> = {
+  imbalance: ["depth", "bands"],
+  funding: ["side", "limit", "min-volume", "min-annualised"],
+  screener: ["sort", "limit", "min-volume", "min-oi", "min-change"],
+};
+
+/** Exit code 2 marks invalid usage or input; exit code 1 marks runtime or network failures. */
+class UsageError extends Error {}
+
 function parseSide(raw: string | undefined): OrderSide {
   const lower = raw?.toLowerCase();
   if (lower === "buy" || lower === "sell") return lower;
   throw new Error(`Order side must be "buy" or "sell" (received: ${raw ?? "none"}).`);
+}
+
+function parsePositiveInt(raw: string, label: string, max: number): number {
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < 1 || num > max) {
+    throw new UsageError(`${label} must be an integer between 1 and ${max} (received: ${raw}).`);
+  }
+  return num;
+}
+
+function getIntFlag(
+  flags: Map<string, string | boolean>,
+  key: string,
+  fallback: number,
+  max: number,
+): number {
+  const v = flags.get(key);
+  if (v === undefined) return fallback;
+  if (typeof v !== "string") throw new UsageError(`--${key} requires a numeric value.`);
+  return parsePositiveInt(v, `--${key}`, max);
+}
+
+function getNonNegativeFlag(
+  flags: Map<string, string | boolean>,
+  key: string,
+  fallback: number,
+): number {
+  const v = flags.get(key);
+  if (v === undefined) return fallback;
+  if (typeof v !== "string" || v.trim() === "") throw new UsageError(`--${key} requires a numeric value.`);
+  const num = Number(v);
+  if (!Number.isFinite(num) || num < 0) {
+    throw new UsageError(`--${key} must be a non-negative number (received: ${v}).`);
+  }
+  return num;
+}
+
+function validateNewCommandArgs(
+  command: string,
+  positionals: string[],
+  flags: Map<string, string | boolean>,
+): void {
+  const allowed = COMMAND_FLAGS[command];
+  if (!allowed) return;
+  for (const [key, value] of flags) {
+    if (BOOLEAN_FLAGS.has(key)) {
+      if (value !== true) throw new UsageError(`--${key} does not take a value.`);
+      continue;
+    }
+    if (!allowed.includes(key)) {
+      throw new UsageError(`Unknown flag --${key} for "${command}". Run "hyperliquid-cli --help" for usage.`);
+    }
+    if (value === true) throw new UsageError(`--${key} requires a value.`);
+  }
+  const maxPositionals = command === "imbalance" ? 2 : 1;
+  if (positionals.length > maxPositionals) {
+    throw new UsageError(`Unexpected argument "${positionals[maxPositionals]}" for "${command}".`);
+  }
+}
+
+function parseBands(raw: string | undefined): number[] {
+  if (raw === undefined) return [0.1, 0.5, 1];
+  const parts = raw.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0 || parts.length > 10) {
+    throw new UsageError("--bands must list between 1 and 10 comma-separated percentages.");
+  }
+  return parts.map((p) => {
+    const num = Number(p);
+    if (!Number.isFinite(num) || num <= 0 || num > 50) {
+      throw new UsageError(`--bands values must be percentages above 0 and at most 50 (received: ${p}).`);
+    }
+    return num;
+  });
+}
+
+function fmtSignedPct(value: number | null, decimals = 4): string {
+  if (value === null || !Number.isFinite(value)) return "-";
+  return `${value >= 0 ? "+" : ""}${value.toFixed(decimals)}%`;
+}
+
+function fmtImbalance(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "-";
+  return `${value >= 0 ? "+" : ""}${value.toFixed(3)}`;
 }
 
 async function main(): Promise<void> {
@@ -143,9 +260,116 @@ async function main(): Promise<void> {
   const live = Boolean(flags.get("live"));
   const defaultMaxNotional = Number(process.env.MAX_NOTIONAL_USD ?? "1000");
 
+  validateNewCommandArgs(command, positionals, flags);
+
   const client = createClient({ testnet });
 
   switch (command) {
+    case "imbalance": {
+      const symbol = positionals[1]?.trim();
+      if (!symbol) throw new UsageError("Usage: hyperliquid-cli imbalance <SYMBOL> [--depth 20] [--bands 0.1,0.5,1]");
+      const depth = getIntFlag(flags, "depth", 20, 100);
+      const bandsPct = parseBands(getStringFlag(flags, "bands"));
+      const m = await fetchOrderBookMetrics(client, symbol, { depth, bandsPct });
+      if (asJson) {
+        console.log(JSON.stringify(m, null, 2));
+        return;
+      }
+      console.log(`${m.symbol} order book analytics (${m.levelsAnalysed} levels per side, pressure: ${m.pressure})`);
+      console.log(
+        `Best bid: ${m.bestBid !== null ? formatPrice(m.bestBid) : "-"} | Best ask: ${m.bestAsk !== null ? formatPrice(m.bestAsk) : "-"} | Mid: ${m.midPrice !== null ? formatPrice(m.midPrice) : "-"} | Micro-price: ${m.microPrice !== null ? formatPrice(m.microPrice) : "-"}`,
+      );
+      console.log(
+        `Spread: ${m.spreadBps !== null ? `${m.spreadBps.toFixed(2)} bps` : "-"} | Imbalance: ${fmtImbalance(m.imbalance)} | Bid depth: ${formatUsd(m.bidNotionalUsd)} (${m.bidOrders} orders) | Ask depth: ${formatUsd(m.askNotionalUsd)} (${m.askOrders} orders)`,
+      );
+      console.log(
+        renderTable(
+          ["BAND", "BID SIZE", "ASK SIZE", "BID USD", "ASK USD", "IMBALANCE"],
+          m.bands.map((b) => [
+            `+/-${b.bandPct}%`,
+            formatNum(b.bidSize, 4),
+            formatNum(b.askSize, 4),
+            formatUsd(b.bidNotionalUsd),
+            formatUsd(b.askNotionalUsd),
+            fmtImbalance(b.imbalance),
+          ]),
+        ),
+      );
+      return;
+    }
+
+    case "funding": {
+      const sideRaw = (getStringFlag(flags, "side") ?? "both").toLowerCase();
+      if (sideRaw !== "both" && sideRaw !== "positive" && sideRaw !== "negative") {
+        throw new UsageError(`--side must be both, positive, or negative (received: ${sideRaw}).`);
+      }
+      const ranking = await fetchFundingRanking(client, {
+        side: sideRaw,
+        limit: getIntFlag(flags, "limit", 20, 1000),
+        minVolumeUsd: getNonNegativeFlag(flags, "min-volume", 0),
+        minAbsAnnualisedPct: getNonNegativeFlag(flags, "min-annualised", 0),
+      });
+      if (asJson) {
+        console.log(JSON.stringify(ranking, null, 2));
+        return;
+      }
+      console.log(
+        `Hyperliquid funding (${ranking.side}): ${ranking.marketsConsidered} markets, ${ranking.positiveCount} positive, ${ranking.negativeCount} negative, median hourly ${fmtSignedPct(ranking.medianHourlyPct)}`,
+      );
+      console.log(
+        renderTable(
+          ["SYMBOL", "MARK", "FUNDING 1H", "FUNDING 8H", "ANNUALISED", "OPEN INTEREST", "24H VOL"],
+          ranking.rows.map((r) => [
+            r.symbol,
+            formatPrice(r.markPx),
+            fmtSignedPct(r.fundingHourlyPct),
+            fmtSignedPct(r.funding8hPct),
+            fmtSignedPct(r.fundingAnnualisedPct, 2),
+            formatUsd(r.openInterestUsd),
+            formatUsd(r.dayVolumeUsd),
+          ]),
+        ),
+      );
+      return;
+    }
+
+    case "screener": {
+      const sortRaw = (getStringFlag(flags, "sort") ?? "volume").toLowerCase();
+      const sorts = ["volume", "oi", "turnover", "change", "funding", "premium"] as const;
+      const sort = sorts.find((s) => s === sortRaw);
+      if (!sort) {
+        throw new UsageError(`--sort must be one of ${sorts.join(", ")} (received: ${sortRaw}).`);
+      }
+      const rows = await fetchScreener(client, {
+        sort,
+        limit: getIntFlag(flags, "limit", 20, 1000),
+        minVolumeUsd: getNonNegativeFlag(flags, "min-volume", 0),
+        minOiUsd: getNonNegativeFlag(flags, "min-oi", 0),
+        minAbsChangePct: getNonNegativeFlag(flags, "min-change", 0),
+      });
+      if (asJson) {
+        console.log(JSON.stringify(rows, null, 2));
+        return;
+      }
+      console.log(
+        renderTable(
+          ["SYMBOL", "MARK", "24H CHG", "24H VOL", "OPEN INTEREST", "VOL/OI", "FUNDING ANN", "PREMIUM", "MAX LEV"],
+          rows.map((r) => [
+            r.symbol,
+            formatPrice(r.markPx),
+            fmtSignedPct(r.change24hPct, 2),
+            formatUsd(r.dayVolumeUsd),
+            formatUsd(r.openInterestUsd),
+            r.volumeToOiRatio !== null ? r.volumeToOiRatio.toFixed(2) : "-",
+            fmtSignedPct(r.fundingAnnualisedPct, 2),
+            r.premiumBps !== null ? `${r.premiumBps >= 0 ? "+" : ""}${r.premiumBps.toFixed(2)} bps` : "-",
+            `${r.maxLeverage}x`,
+          ]),
+        ),
+      );
+      return;
+    }
+
     case "mids": {
       const symbolsRaw = getStringFlag(flags, "symbols");
       const symbols = symbolsRaw ? symbolsRaw.split(",").filter(Boolean) : undefined;
@@ -438,5 +662,5 @@ async function main(): Promise<void> {
 main().catch((err: unknown) => {
   const message = err instanceof Error ? err.message : String(err);
   console.error(`Error: ${message}`);
-  process.exitCode = 1;
+  process.exitCode = err instanceof UsageError ? 2 : 1;
 });

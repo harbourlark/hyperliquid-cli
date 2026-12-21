@@ -1,7 +1,7 @@
 {
   "name": "hyperliquid-cli",
-  "version": "0.1.0",
-  "description": "TypeScript CLI for Hyperliquid perpetuals: live mids, L2 order book, markets, account state, open orders, fills, and dry-run-first order management via @siebly/hyperliquid-api.",
+  "version": "0.2.0",
+  "description": "Hyperliquid CLI and TypeScript library for perpetuals: live mids, L2 order book imbalance and depth, funding rate rankings, volume and open-interest screener, markets, account state, open orders, fills, and dry-run-first order management via @siebly/hyperliquid-api.",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -12,8 +12,9 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "start": "node dist/cli.js",
+    "test": "npm run build && node --test \"test/*.test.mjs\"",
     "smoke": "node examples/smoke-cli.mjs",
-    "prepublishOnly": "npm run typecheck && npm run build"
+    "prepublishOnly": "npm run typecheck && npm test"
   },
   "keywords": [
     "hyperliquid",
@@ -58,5 +59,18 @@
   "homepage": "https://docs.siebly.com/hyperliquid/",
   "bugs": {
     "url": "https://github.com/harbourlark/hyperliquid-cli/issues"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./analytics": {
+      "types": "./dist/analytics.d.ts",
+      "import": "./dist/analytics.js",
+      "default": "./dist/analytics.js"
+    },
+    "./package.json": "./package.json"
   }
 }

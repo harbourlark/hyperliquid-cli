@@ -14,6 +14,17 @@ import type {
   UpdateLeverageRequest,
   UserFill,
 } from "@siebly/hyperliquid-api";
+import {
+  buildPerpSnapshots,
+  orderBookMetricsFromResponse,
+  rankFunding,
+  screenPerps,
+  type FundingRanking,
+  type FundingRankingOptions,
+  type OrderBookMetrics,
+  type PerpSnapshot,
+  type ScreenerOptions,
+} from "./analytics.js";
 
 export interface MidEntry {
   symbol: string;
@@ -522,4 +533,44 @@ export async function executeUpdateLeverage(
     request: req,
     response,
   };
+}
+
+export interface ImbalanceOptions {
+  depth?: number;
+  bandsPct?: number[];
+}
+
+/** Fetch an L2 order book via the SDK and compute spread, depth, and imbalance metrics. */
+export async function fetchOrderBookMetrics(
+  client: RestClient,
+  symbol: string,
+  options: ImbalanceOptions = {},
+): Promise<OrderBookMetrics> {
+  const resolved: ResolvedAsset = await client.resolveAsset(symbol);
+  const book: OrderBookResponse | null = await client.getOrderBook({
+    coin: resolved.canonicalName,
+  });
+  if (!book) {
+    throw new Error(`No order book returned for ${resolved.canonicalName}.`);
+  }
+  return { ...orderBookMetricsFromResponse(book, options), symbol: resolved.canonicalName };
+}
+
+/** Fetch every live perpetual market snapshot (mark, funding, open interest, volume) via the SDK. */
+export async function fetchPerpSnapshots(client: RestClient): Promise<PerpSnapshot[]> {
+  return buildPerpSnapshots(await client.getPerpAssetContexts());
+}
+
+export async function fetchFundingRanking(
+  client: RestClient,
+  options: FundingRankingOptions = {},
+): Promise<FundingRanking> {
+  return rankFunding(await fetchPerpSnapshots(client), options);
+}
+
+export async function fetchScreener(
+  client: RestClient,
+  options: ScreenerOptions = {},
+): Promise<PerpSnapshot[]> {
+  return screenPerps(await fetchPerpSnapshots(client), options);
 }

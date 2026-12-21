@@ -5,18 +5,21 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-green.svg)](https://nodejs.org/)
 [![Licence: MIT](https://img.shields.io/badge/Licence-MIT-yellow.svg)](./LICENSE)
 
-A lightweight TypeScript CLI and programmatic library for Hyperliquid perpetuals, built on [`@siebly/hyperliquid-api`](https://github.com/sieblyio/hyperliquid-api).
+A lightweight **Hyperliquid CLI** and programmatic TypeScript library for Hyperliquid perpetuals, built on the **Hyperliquid TypeScript SDK** [`@siebly/hyperliquid-api`](https://github.com/sieblyio/hyperliquid-api). Use it as a terminal tool for the Hyperliquid API, or import its typed helpers into Node.js scripts, bots, and dashboards.
 
-Inspect live mid prices, L2 order books, funding rates, open interest, wallet positions, open orders, and recent fills directly from your terminal, or prepare and submit limit, market, close, cancel, and leverage requests with **dry-run enabled by default** and a configurable USD notional guard.
+Inspect live mid prices, L2 order books, order book imbalance and depth, funding rate extremes with annualised funding, a perpetuals volume and open-interest screener, wallet positions, open orders, and recent fills directly from your terminal, or prepare and submit limit, market, close, cancel, and leverage requests with **dry-run enabled by default** and a configurable USD notional guard.
 
 ## Features
 
 - **Public market commands (zero keys required)**: query `mids`, `book`, and `markets` sorted by 24h volume, open interest, or funding rate.
+- **Market intelligence (v0.2.0)**: `imbalance` reports spread, micro-price, bid/ask depth, and notional imbalance with percentage depth bands; `funding` ranks funding extremes with hourly, 8h, and annualised rates; `screener` ranks perpetuals by 24h volume, open interest, turnover (volume/OI), 24h change, funding, or premium.
+- **Strict input validation and exit codes**: invalid flags or values on the v0.2.0 commands exit with code `2`, runtime and network failures exit with code `1`, and success exits with `0`.
+- **Offline unit tests**: a zero-network `node:test` suite (`npm test`) covers the pure analytics module and CLI argument validation, and runs in GitHub Actions CI on Node.js 20 and 22.
 - **Read-only wallet inspection**: check `account`, `orders`, and `fills` for any Hyperliquid address (`--address 0x...`).
 - **Dry-run-first order lifecycle**: `limit`, `market`, `close`, `cancel`, `cancel-all`, and `leverage` resolve the Hyperliquid asset index, fetch live reference mids, enforce `--max-notional` (default `$1000`), and print the exact typed request payload unless `--live` is passed explicitly.
 - **Mainnet and testnet support**: pass `--testnet` (or set `HYPERLIQUID_TESTNET=true`) to target Hyperliquid testnet.
 - **Human tables or JSON output**: pass `--json` on any command for shell automation, CI checks, or piping into `jq`.
-- **Importable TypeScript library**: reuse the same typed helpers (`createClient`, `fetchMarkets`, `fetchOrderBook`, `executeLimitOrder`, etc.) in Node.js scripts.
+- **Importable TypeScript library**: reuse the same typed helpers (`createClient`, `fetchMarkets`, `fetchOrderBook`, `executeLimitOrder`, etc.) in Node.js scripts, and import the pure analytics functions from `hyperliquid-cli` or `hyperliquid-cli/analytics`.
 
 ## Quick start
 
@@ -29,6 +32,7 @@ git clone https://github.com/harbourlark/hyperliquid-cli.git
 cd hyperliquid-cli
 npm install
 npm run build
+npm test
 ```
 
 Run public market commands immediately with zero configuration:
@@ -42,6 +46,15 @@ node dist/cli.js mids --symbols BTC,ETH,SOL,HYPE
 
 # L2 order book snapshot with spread in bps
 node dist/cli.js book BTC --depth 8
+
+# Order book imbalance, spread, and depth bands within 0.1%, 0.5%, and 1% of mid
+node dist/cli.js imbalance BTC --depth 20
+
+# Most negative funding rates among markets with at least $1M 24h volume
+node dist/cli.js funding --side negative --min-volume 1000000 --limit 10
+
+# Perpetuals screener ranked by turnover (24h volume divided by open interest)
+node dist/cli.js screener --sort turnover --min-oi 5000000
 
 # Read-only account summary, open orders, and fills for any address
 node dist/cli.js account --address 0x0000000000000000000000000000000000000000
@@ -62,6 +75,9 @@ npm run smoke
 | `mids` | `[--symbols BTC,ETH,SOL] [--limit 25]` | No | Fetch live mid prices for all or selected perpetuals |
 | `book` | `<SYMBOL> [--depth 10]` | No | Fetch L2 order book bids, asks, and spread in bps |
 | `markets` | `[--sort volume\|oi\|funding] [--limit 20]` | No | List perpetual markets sorted by 24h volume, open interest, or funding |
+| `imbalance` | `<SYMBOL> [--depth 20] [--bands 0.1,0.5,1]` | No | Order book spread, micro-price, bid/ask depth, notional imbalance, and depth bands |
+| `funding` | `[--side both\|positive\|negative] [--limit 20] [--min-volume 0] [--min-annualised 0]` | No | Rank funding rate extremes with hourly, 8h, and annualised funding |
+| `screener` | `[--sort volume\|oi\|turnover\|change\|funding\|premium] [--limit 20] [--min-volume 0] [--min-oi 0] [--min-change 0]` | No | Screen perpetuals by volume, open interest, turnover, 24h change, funding, or premium |
 | `account` | `[--address 0x...]` | No (address only) | Show margin summary and open positions for an address |
 | `orders` | `[--address 0x...]` | No (address only) | List open resting orders for an address |
 | `fills` | `[--address 0x...] [--limit 20]` | No (address only) | List recent fills for an address |
@@ -82,6 +98,49 @@ npm run smoke
 | `--live` | `false` | Sign and broadcast mutating requests (dry-run when omitted) |
 | `HYPERLIQUID_PRIVATE_KEY` | unset | Dedicated API/agent wallet private key (only needed with `--live`) |
 | `HYPERLIQUID_ACCOUNT_ADDRESS` | unset | Master account address when signing via an API/agent wallet or reading account data |
+
+## Market intelligence commands (v0.2.0)
+
+### `imbalance`: order book imbalance, spread, and depth
+
+```bash
+node dist/cli.js imbalance ETH --depth 15 --bands 0.25,0.5,2
+node dist/cli.js imbalance SOL --json | jq '{spreadBps, microPrice, imbalance, pressure}'
+```
+
+- `spreadBps` is the best ask minus best bid, divided by the mid price, in basis points.
+- `microPrice` is the top-of-book size-weighted mid, which leans towards the thinner side.
+- `imbalance` is `(bidNotional - askNotional) / (bidNotional + askNotional)` across the analysed levels, from `-1` (all ask liquidity) to `+1` (all bid liquidity). Values above `+0.1` are labelled `bid-heavy`, below `-0.1` `ask-heavy`, and otherwise `balanced`.
+- Each depth band sums resting liquidity within the given percentage distance from the mid price.
+- `--depth` accepts 1 to 100 levels per side; `--bands` accepts 1 to 10 percentages above 0 and up to 50.
+
+### `funding`: funding rate extremes and annualised funding
+
+```bash
+node dist/cli.js funding --limit 15
+node dist/cli.js funding --side positive --min-annualised 20
+node dist/cli.js funding --json | jq '.rows[] | {symbol, fundingAnnualisedPct}'
+```
+
+Hyperliquid perpetual funding is paid every hour. The CLI shows the hourly rate, the 8h equivalent, and the annualised rate (`hourly * 24 * 365`). With `--side both` (default), markets are ranked by absolute funding so the largest positive and negative extremes appear first. The header reports how many markets were considered, how many have positive or negative funding, and the median hourly rate.
+
+### `screener`: perpetuals volume and open-interest screener
+
+```bash
+node dist/cli.js screener --sort oi --limit 10
+node dist/cli.js screener --sort change --min-volume 5000000
+node dist/cli.js screener --sort premium --min-oi 1000000 --json
+```
+
+Each row includes mark price, 24h change, 24h notional volume, open interest in USD, turnover (`VOL/OI`), annualised funding, mark premium over the oracle in bps, and maximum leverage. Delisted markets are excluded.
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success, help, or version output |
+| `1` | Runtime or network failure, or an error in a v0.1.0 command |
+| `2` | Invalid usage or input on `imbalance`, `funding`, or `screener` (unknown flag, missing value, out-of-range number, unsupported sort) |
 
 ## Order & leverage commands (dry-run by default)
 
@@ -141,6 +200,39 @@ const preview = await executeLimitOrder(client, {
 console.log(preview);
 ```
 
+Pure analytics on data you already fetched, or live analytics through the SDK client:
+
+```ts
+import { createClient, fetchFundingRanking, fetchOrderBookMetrics } from "hyperliquid-cli";
+import { computeOrderBookMetrics, rankFunding, buildPerpSnapshots } from "hyperliquid-cli/analytics";
+
+const client = createClient();
+
+const btc = await fetchOrderBookMetrics(client, "BTC", { depth: 20 });
+console.log(btc.spreadBps, btc.imbalance, btc.bands);
+
+const extremes = await fetchFundingRanking(client, { side: "negative", minVolumeUsd: 1_000_000, limit: 10 });
+console.log(extremes.rows.map((r) => [r.symbol, r.fundingAnnualisedPct]));
+
+// Pure functions take plain levels or SDK responses and never touch the network
+const metrics = computeOrderBookMetrics(
+  "TEST",
+  Date.now(),
+  [{ px: "100", sz: "3" }],
+  [{ px: "101", sz: "1" }],
+);
+```
+
+## Testing
+
+```bash
+# Offline unit tests (builds first, no network access)
+npm test
+
+# Live Hyperliquid mainnet smoke test (read-only and dry-run, no keys required)
+npm run smoke
+```
+
 ## Security & key handling
 
 - Always use a dedicated Hyperliquid API/agent wallet with zero withdrawal permissions and only the minimum permissions needed for your workflow, rather than your primary wallet key.
@@ -158,6 +250,8 @@ See [SECURITY.md](./SECURITY.md) for the full security policy.
 - **Node version error**: confirm `node -v` is `v20.0.0` or newer.
 
 ## Documentation & Siebly SDK ecosystem
+
+For full Hyperliquid API coverage in TypeScript and JavaScript, including REST info endpoints, exchange actions, and WebSocket subscriptions, see the Hyperliquid TypeScript SDK documentation and source:
 
 - Hyperliquid TypeScript SDK: [`@siebly/hyperliquid-api` on GitHub](https://github.com/sieblyio/hyperliquid-api)
 - Hyperliquid SDK documentation: [docs.siebly.com/hyperliquid](https://docs.siebly.com/hyperliquid/)

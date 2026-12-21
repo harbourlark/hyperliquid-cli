@@ -2,7 +2,7 @@
 
 ## Scope
 
-`hyperliquid-cli` runs public market data commands and read-only wallet lookups without a private key. All mutating order and leverage commands run in **dry-run mode by default** and only sign or broadcast requests when `--live` is passed explicitly alongside `HYPERLIQUID_PRIVATE_KEY`.
+`hyperliquid-cli` runs public market data commands (including the `imbalance`, `funding`, and `screener` market intelligence commands) and read-only wallet lookups without a private key. All mutating order and leverage commands run in **dry-run mode by default** and only sign or broadcast requests when `--live` is passed explicitly alongside `HYPERLIQUID_PRIVATE_KEY`.
 
 ## Key Handling Best Practices
 
