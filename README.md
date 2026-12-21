@@ -1,7 +1,6 @@
 # hyperliquid-cli
 
 [![CI](https://github.com/harbourlark/hyperliquid-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/harbourlark/hyperliquid-cli/actions/workflows/ci.yml)
-[![npm version](https://img.shields.io/npm/v/hyperliquid-cli.svg)](https://www.npmjs.com/package/hyperliquid-cli)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-blue.svg)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-green.svg)](https://nodejs.org/)
 [![Licence: MIT](https://img.shields.io/badge/Licence-MIT-yellow.svg)](./LICENSE)
@@ -23,22 +22,7 @@ Inspect live mid prices, L2 order books, funding rates, open interest, wallet po
 
 Requires Node.js 20+.
 
-Run directly from npm with zero setup:
-
-```bash
-npx -y hyperliquid-cli markets --limit 15
-npx -y hyperliquid-cli mids --symbols BTC,ETH,SOL,HYPE
-npx -y hyperliquid-cli book BTC --depth 8
-```
-
-Or install globally:
-
-```bash
-npm install -g hyperliquid-cli
-hyperliquid-cli markets --sort funding --limit 10
-```
-
-Or run from source:
+Clone and build from source:
 
 ```bash
 git clone https://github.com/harbourlark/hyperliquid-cli.git
