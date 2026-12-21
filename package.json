@@ -12,7 +12,8 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "start": "node dist/cli.js",
-    "smoke": "node examples/smoke-cli.mjs"
+    "smoke": "node examples/smoke-cli.mjs",
+    "prepublishOnly": "npm run typecheck && npm run build"
   },
   "keywords": [
     "hyperliquid",
@@ -23,7 +24,14 @@
     "perpetuals",
     "crypto",
     "orderbook",
-    "trading-cli"
+    "trading-cli",
+    "hyperliquid-sdk",
+    "hyperliquid-typescript-sdk",
+    "hyperliquid-javascript-sdk",
+    "crypto-exchange-api",
+    "hyperliquid-perpetuals",
+    "hyperliquid-orderbook",
+    "hyperliquid-funding-rate"
   ],
   "license": "MIT",
   "engines": {
@@ -37,13 +45,17 @@
     "typescript": "^5.8.0"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/harbourlark/hyperliquid-cli.git"
   },
-  "homepage": "https://github.com/harbourlark/hyperliquid-cli#readme",
+  "homepage": "https://docs.siebly.com/hyperliquid/",
   "bugs": {
     "url": "https://github.com/harbourlark/hyperliquid-cli/issues"
   }
