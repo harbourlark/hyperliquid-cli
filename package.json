@@ -32,7 +32,14 @@
     "crypto-exchange-api",
     "hyperliquid-perpetuals",
     "hyperliquid-orderbook",
-    "hyperliquid-funding-rate"
+    "hyperliquid-funding-rate",
+    "hyperliquid api",
+    "hyperliquid sdk",
+    "hyperliquid typescript sdk",
+    "hyperliquid javascript sdk",
+    "binance api",
+    "binance typescript sdk",
+    "crypto exchange api"
   ],
   "license": "MIT",
   "engines": {
@@ -50,7 +57,8 @@
     "README.md",
     "LICENSE",
     "SECURITY.md",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "llms.txt"
   ],
   "repository": {
     "type": "git",
