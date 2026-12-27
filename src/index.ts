@@ -47,3 +47,12 @@ export {
   fetchScreener,
   type ImbalanceOptions,
 } from "./commands.js";
+export { fetchAllPerpAssetContexts } from "./commands.js";
+export {
+  hip3DexOf,
+  listHip3Dexs,
+  loadMidsWithHip3,
+  midForAsset,
+  resolveSymbol,
+} from "./symbols.js";
+export { describeError, formatHyperliquidError } from "./errors.js";

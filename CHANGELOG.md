@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Fixed `mids --symbols`: requested symbols are resolved through the SDK, so `KPEPE`, `HYPE/USDC` and `XYZ:TSLA` now match `kPEPE`, `@107` and `xyz:TSLA`. Previously `HYPE/USDC` was dropped and `xyz:TSLA` returned an empty table with exit code 0. A requested symbol with no mid now reports an error.
+- Added active HIP-3 builder-deployed perpetuals to the default `mids` list, `markets`, `funding` and `screener`, and left delisted perpetuals out of the default `mids` list.
+- Fixed HIP-3 dry-run `market`, `limit` and `close` previews, which had no `midPrice`; HIP-3 `market` orders now get an estimated notional and are checked against `--max-notional`.
+- Unknown symbol errors now explain the accepted perpetual, spot and HIP-3 formats instead of the SDK's `refreshAssetMetadata()` hint, and plain-object SDK rejections no longer print as `[object Object]`.
+- Added `resolveSymbol`, `loadMidsWithHip3`, `midForAsset`, `listHip3Dexs`, `hip3DexOf`, `fetchAllPerpAssetContexts`, `describeError` and `formatHyperliquidError` to the library entry point.
+- Added `examples/hyperliquid-symbols.ts`, `tsconfig.examples.json` and `npm run typecheck:examples`, plus offline tests for symbol and error helpers.
+- Documented Hyperliquid symbol formats and the example in the README.
+
+### Earlier unreleased changes
+
 - Fixed `mids` without `--symbols`: the default list now shows perpetual coins only, excluding spot books (`@<index>`, `PURR/USDC`) and outcome sides (`#<id>`) that previously filled the alphabetical output. Explicit `--symbols` lookups are unchanged.
 - Rewrote the README installation section: this project is distributed from GitHub and is not published to npm, and the `hyperliquid-cli` npm name belongs to an unrelated package. Removed the npm version badge that pointed at that package.
 - Added captured mainnet example output, configuration and environment variable examples (including `MAX_NOTIONAL_USD`), more `--json` and `jq` recipes with a JSON shape table, expanded security notes for signing commands, and a troubleshooting and FAQ section. Corrected troubleshooting messages and programmatic import paths to match the built clone.

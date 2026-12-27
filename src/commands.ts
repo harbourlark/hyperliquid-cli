@@ -25,6 +25,8 @@ import {
   type PerpSnapshot,
   type ScreenerOptions,
 } from "./analytics.js";
+import { hip3DexOf, listHip3Dexs, loadMidsWithHip3, midForAsset, resolveSymbol } from "./symbols.js";
+import type { PerpMetaAndAssetContexts } from "@siebly/hyperliquid-api";
 
 export interface MidEntry {
   symbol: string;
@@ -69,21 +71,46 @@ export async function fetchMids(
   symbols?: string[],
   limit = 25,
 ): Promise<MidEntry[]> {
-  const mids = await client.getAllMids();
-  const filterSet = symbols && symbols.length > 0
-    ? new Set(symbols.map((s) => s.trim().toUpperCase()))
-    : null;
+  const requested = symbols?.map((s) => s.trim()).filter(Boolean) ?? [];
+  // Resolve requested symbols through the SDK so KPEPE, HYPE/USDC and XYZ:TSLA match
+  // the canonical coins kPEPE, @107 and xyz:TSLA.
+  const resolved = await Promise.all(requested.map((s) => resolveSymbol(client, s)));
+  const filterSet = resolved.length > 0 ? new Set(resolved.map((r) => r.canonicalName)) : null;
+  const hip3Dexs = resolved.flatMap((r) => {
+    const dex = r.kind === "hip3" ? hip3DexOf(r.canonicalName) : undefined;
+    return dex ? [dex] : [];
+  });
+  // The default allMids response has no HIP-3 mids; load every HIP-3 DEX for the full
+  // perpetual list, or only the requested DEXs for a filtered lookup.
+  const mids = await loadMidsWithHip3(client, filterSet ? hip3Dexs : undefined);
+  // Delisted perpetuals keep a last mid in allMids; leave them out of the default list.
+  const activePerps = filterSet
+    ? null
+    : new Set(
+        (await fetchAllPerpAssetContexts(client)).flatMap(([meta]) =>
+          meta.universe.filter((asset) => !asset.isDelisted).map((asset) => asset.name),
+        ),
+      );
 
   const entries = Object.entries(mids)
     .filter(([sym]) => {
-      if (filterSet) return filterSet.has(sym.toUpperCase());
+      if (filterSet) return filterSet.has(sym);
       // allMids also returns spot books ("@<index>", "PURR/USDC") and outcome sides ("#<id>").
-      return !sym.startsWith("@") && !sym.startsWith("#") && !sym.includes("/");
+      if (sym.startsWith("@") || sym.startsWith("#") || sym.includes("/")) return false;
+      return activePerps === null || activePerps.has(sym);
     })
     .map(([symbol, mid]) => ({ symbol, mid }))
     .sort((a, b) => a.symbol.localeCompare(b.symbol));
 
-  return filterSet ? entries : entries.slice(0, limit);
+  if (filterSet) {
+    const found = new Set(entries.map((e) => e.symbol));
+    const missing = [...filterSet].filter((coin) => !found.has(coin));
+    if (missing.length > 0) {
+      throw new Error("No mid price returned for " + missing.join(", ") + ". The market may be delisted or have an empty book.");
+    }
+    return entries;
+  }
+  return entries.slice(0, limit);
 }
 
 export async function fetchOrderBook(
@@ -91,7 +118,7 @@ export async function fetchOrderBook(
   symbol: string,
   depth = 10,
 ): Promise<OrderBookSummary> {
-  const resolved: ResolvedAsset = await client.resolveAsset(symbol);
+  const resolved: ResolvedAsset = await resolveSymbol(client, symbol);
   const book: OrderBookResponse | null = await client.getOrderBook({
     coin: resolved.canonicalName,
   });
@@ -129,15 +156,35 @@ export async function fetchOrderBook(
   };
 }
 
+/**
+ * Default perp DEX contexts followed by every HIP-3 builder DEX, so market lists,
+ * funding rankings and the screener cover builder-deployed perpetuals such as xyz:TSLA.
+ */
+export async function fetchAllPerpAssetContexts(
+  client: RestClient,
+): Promise<PerpMetaAndAssetContexts[]> {
+  const [main, dexs] = await Promise.all([client.getPerpAssetContexts(), listHip3Dexs(client)]);
+  const hip3 = await Promise.all(
+    dexs.map(async (dex) => {
+      try {
+        return await client.getPerpAssetContexts({ dex });
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return [main, ...hip3.filter((x): x is PerpMetaAndAssetContexts => x !== null)];
+}
+
 export async function fetchMarkets(
   client: RestClient,
   sortBy: "volume" | "oi" | "funding" = "volume",
   limit = 20,
 ): Promise<MarketRow[]> {
-  const [meta, ctxs] = await client.getPerpAssetContexts();
+  const all = await fetchAllPerpAssetContexts(client);
   const rows: MarketRow[] = [];
 
-  for (let i = 0; i < meta.universe.length; i++) {
+  for (const [meta, ctxs] of all) for (let i = 0; i < meta.universe.length; i++) {
     const asset = meta.universe[i];
     const ctx = ctxs[i];
     if (!asset || !ctx || asset.isDelisted) continue;
@@ -226,9 +273,8 @@ export async function executeLimitOrder(
   client: RestClient,
   opts: LimitOrderOptions,
 ): Promise<DryRunOrLiveResult<ExchangeResponse<unknown>>> {
-  const resolved = await client.resolveAsset(opts.symbol);
-  const mids = await client.getAllMids();
-  const midPrice = mids[resolved.canonicalName];
+  const resolved = await resolveSymbol(client, opts.symbol);
+  const midPrice = await midForAsset(client, resolved);
   const estimatedNotionalUsd = Number(opts.size) * Number(opts.price);
 
   if (!Number.isFinite(estimatedNotionalUsd) || estimatedNotionalUsd <= 0) {
@@ -290,9 +336,8 @@ export async function executeMarketOrder(
   client: RestClient,
   opts: MarketOrderOptions,
 ): Promise<DryRunOrLiveResult<ExchangeResponse<unknown>>> {
-  const resolved = await client.resolveAsset(opts.symbol);
-  const mids = await client.getAllMids();
-  const midPrice = mids[resolved.canonicalName];
+  const resolved = await resolveSymbol(client, opts.symbol);
+  const midPrice = await midForAsset(client, resolved);
   const refPrice = Number(midPrice ?? 0);
   const estimatedNotionalUsd =
     Number.isFinite(refPrice) && refPrice > 0 ? Number(opts.size) * refPrice : undefined;
@@ -351,9 +396,8 @@ export async function executeMarketClose(
   client: RestClient,
   opts: ClosePositionOptions,
 ): Promise<DryRunOrLiveResult<ExchangeResponse<unknown>>> {
-  const resolved = await client.resolveAsset(opts.symbol);
-  const mids = await client.getAllMids();
-  const midPrice = mids[resolved.canonicalName];
+  const resolved = await resolveSymbol(client, opts.symbol);
+  const midPrice = await midForAsset(client, resolved);
 
   const req: SubmitMarketCloseRequest = {
     symbol: resolved.canonicalName,
@@ -399,7 +443,7 @@ export async function executeCancel(
   client: RestClient,
   opts: CancelOptions,
 ): Promise<DryRunOrLiveResult<ExchangeResponse<unknown>>> {
-  const resolved = await client.resolveAsset(opts.symbol);
+  const resolved = await resolveSymbol(client, opts.symbol);
 
   if (opts.cloid) {
     const req: CancelOrdersByClientOrderIdRequest = {
@@ -465,7 +509,7 @@ export async function executeCancelAll(
   testnet: boolean,
 ): Promise<DryRunOrLiveResult<ExchangeResponse<unknown>>> {
   const openOrders = await client.getFrontendOpenOrders({ user: address });
-  const targetCoin = symbolFilter ? (await client.resolveAsset(symbolFilter)).canonicalName : undefined;
+  const targetCoin = symbolFilter ? (await resolveSymbol(client, symbolFilter)).canonicalName : undefined;
   const matching = targetCoin
     ? openOrders.filter((o) => o.coin === targetCoin)
     : openOrders;
@@ -506,7 +550,7 @@ export async function executeUpdateLeverage(
   if (!Number.isInteger(leverage) || leverage < 1 || leverage > 100) {
     throw new Error("Leverage must be an integer between 1 and 100.");
   }
-  const resolved = await client.resolveAsset(symbol);
+  const resolved = await resolveSymbol(client, symbol);
   const req: UpdateLeverageRequest = {
     asset: resolved.canonicalName,
     isCross,
@@ -547,7 +591,7 @@ export async function fetchOrderBookMetrics(
   symbol: string,
   options: ImbalanceOptions = {},
 ): Promise<OrderBookMetrics> {
-  const resolved: ResolvedAsset = await client.resolveAsset(symbol);
+  const resolved: ResolvedAsset = await resolveSymbol(client, symbol);
   const book: OrderBookResponse | null = await client.getOrderBook({
     coin: resolved.canonicalName,
   });
@@ -559,7 +603,8 @@ export async function fetchOrderBookMetrics(
 
 /** Fetch every live perpetual market snapshot (mark, funding, open interest, volume) via the SDK. */
 export async function fetchPerpSnapshots(client: RestClient): Promise<PerpSnapshot[]> {
-  return buildPerpSnapshots(await client.getPerpAssetContexts());
+  const all = await fetchAllPerpAssetContexts(client);
+  return all.flatMap((contexts) => buildPerpSnapshots(contexts));
 }
 
 export async function fetchFundingRanking(

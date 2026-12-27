@@ -14,7 +14,8 @@
     "start": "node dist/cli.js",
     "test": "npm run build && node --test test/*.test.mjs",
     "smoke": "node examples/smoke-cli.mjs",
-    "prepublishOnly": "npm run typecheck && npm test"
+    "prepublishOnly": "npm run typecheck && npm test",
+    "typecheck:examples": "tsc -p tsconfig.examples.json --noEmit"
   },
   "keywords": [
     "hyperliquid",

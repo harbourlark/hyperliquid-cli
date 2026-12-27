@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { describeError } from "./errors.js";
 import type { OrderSide } from "@siebly/hyperliquid-api";
 import { createClient, requirePrivateKey, resolveReadAddress } from "./client.js";
 import {
@@ -660,7 +661,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  const message = err instanceof Error ? err.message : String(err);
+  const message = describeError(err);
   console.error(`Error: ${message}`);
   process.exitCode = err instanceof UsageError ? 2 : 1;
 });

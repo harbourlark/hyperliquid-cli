@@ -19,6 +19,9 @@ node dist/cli.js --help
 - `src/commands.ts`: Market data, funding screener, account state, and dry-run order commands
 - `src/client.ts`: `@siebly/hyperliquid-api` client setup
 - `src/analytics.ts`: Order book depth, imbalance, and screener calculations
+- `src/symbols.ts`: Hyperliquid perpetual, spot and HIP-3 symbol resolution and HIP-3 mid loading through `@siebly/hyperliquid-api`
+- `src/errors.ts`: Readable messages for unknown symbols and plain-object SDK rejections
+- `examples/hyperliquid-symbols.ts`: Live public mainnet example of symbol resolution, spot and HIP-3 mids, books and dry-run HIP-3 orders
 
 ## Active Siebly TypeScript SDKs (all 10)
 

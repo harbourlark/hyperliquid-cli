@@ -144,9 +144,9 @@ npm run smoke
 
 | Command | Arguments & flags | Key required | Description |
 | --- | --- | --- | --- |
-| `mids` | `[--symbols BTC,ETH,SOL] [--limit 25]` | No | Fetch live mid prices for perpetuals, all (alphabetical, spot and outcome coins excluded) or selected symbols |
+| `mids` | `[--symbols BTC,ETH,SOL] [--limit 25]` | No | Fetch live mid prices for active perpetuals including HIP-3 (alphabetical, spot and outcome coins excluded), or for selected perpetual, spot or HIP-3 symbols |
 | `book` | `<SYMBOL> [--depth 10]` | No | Fetch L2 order book bids, asks, and spread in bps |
-| `markets` | `[--sort volume\|oi\|funding] [--limit 20]` | No | List perpetual markets sorted by 24h volume, open interest, or absolute 8h funding |
+| `markets` | `[--sort volume\|oi\|funding] [--limit 20]` | No | List perpetual markets, including HIP-3, sorted by 24h volume, open interest, or absolute 8h funding |
 | `imbalance` | `<SYMBOL> [--depth 20] [--bands 0.1,0.5,1]` | No | Order book spread, micro-price, bid/ask depth, notional imbalance, and depth bands |
 | `funding` | `[--side both\|positive\|negative] [--limit 20] [--min-volume 0] [--min-annualised 0]` | No | Rank funding rate extremes with hourly, 8h, and annualised funding |
 | `screener` | `[--sort volume\|oi\|turnover\|change\|funding\|premium] [--limit 20] [--min-volume 0] [--min-oi 0] [--min-change 0]` | No | Screen perpetuals by volume, open interest, turnover, 24h change, funding, or premium |
@@ -396,6 +396,74 @@ const metrics = computeOrderBookMetrics(
 
 For direct access to every Hyperliquid REST info endpoint, exchange action, and WebSocket subscription, use the underlying SDK [`@siebly/hyperliquid-api`](https://www.npmjs.com/package/@siebly/hyperliquid-api) and its [documentation](https://docs.siebly.com/hyperliquid/).
 
+## Hyperliquid symbols: perpetuals, spot and HIP-3
+
+Every command that takes a symbol resolves it through the `@siebly/hyperliquid-api` SDK (`resolveAsset()`), which maps display names to the canonical coin that the Hyperliquid API expects and accepts different letter case. You can pass:
+
+| You type | Canonical coin | Market |
+| --- | --- | --- |
+| `BTC`, `btc` | `BTC` | Default perpetual |
+| `kPEPE`, `KPEPE`, `kpepe` | `kPEPE` | Default perpetual with the lowercase `k` prefix |
+| `PURR/USDC` | `PURR/USDC` | Spot pair |
+| `HYPE/USDC`, `hype/usdc`, `@107` | `@107` | Spot pair (most spot books use an `@<index>` coin) |
+| `xyz:TSLA`, `XYZ:TSLA` | `xyz:TSLA` | HIP-3 builder-deployed perpetual |
+
+`mids`, `markets`, `funding` and `screener` include active HIP-3 perpetuals from every builder DEX alongside the default perpetuals, and leave out delisted markets. The default `allMids` response does not contain HIP-3 mids, so the CLI loads each HIP-3 DEX separately. Dry-run `market`, `limit` and `close` previews for HIP-3 markets now show the live mid, and `market` applies the `--max-notional` guard to HIP-3 orders.
+
+```bash
+# Spot pairs and HIP-3 markets in one mids lookup
+node dist/cli.js mids --symbols KPEPE,PURR/USDC,HYPE/USDC,xyz:TSLA
+```
+
+Captured from Hyperliquid mainnet at 23:37 UK on 27 December 2026:
+
+```text
+SYMBOL     MID
+---------  --------
+@107       69.1085
+kPEPE      0.003729
+PURR/USDC  0.075690
+xyz:TSLA   392.6050
+```
+
+### Symbol resolution example
+
+`examples/hyperliquid-symbols.ts` resolves perpetual, spot and HIP-3 inputs, reads their mids, books and imbalance, and previews a dry-run HIP-3 market order with the library helpers. It uses public mainnet data only.
+
+```bash
+npm run build
+npm run typecheck:examples   # tsc --strict over src and examples
+npx tsc -p tsconfig.examples.json && node dist-examples/examples/hyperliquid-symbols.js
+```
+
+Captured output (27 December 2026, live values change):
+
+```text
+Input        Canonical    Kind   Asset ID
+BTC          BTC          perp   0
+kpepe        kPEPE        perp   15
+KPEPE        kPEPE        perp   15
+PURR/USDC    PURR/USDC    spot   10000
+HYPE/USDC    @107         spot   10107
+hype/usdc    @107         spot   10107
+@107         @107         spot   10107
+xyz:TSLA     xyz:TSLA     hip3   110001
+XYZ:TSLA     xyz:TSLA     hip3   110001
+
+Mids for KPEPE, PURR/USDC, HYPE/USDC and xyz:TSLA:
+  @107       69.124
+  kPEPE      0.00373
+  PURR/USDC  0.0756995
+  xyz:TSLA   392.645
+
+HYPE/USDC book (@107): best bid 69.128, best ask 69.129, spread 0.14 bps
+xyz:TSLA imbalance over 10 levels: 0.087 (balanced)
+
+Dry-run market buy 1 xyz:TSLA: mid 392.645, estimated notional $392.64, dryRun=true
+
+BTCUSDT: Unknown Hyperliquid symbol "BTCUSDT". Use a perpetual such as BTC or kPEPE, a spot pair such as PURR/USDC or HYPE/USDC (or its @index), or a HIP-3 market such as xyz:TSLA.
+```
+
 ## Testing
 
 ```bash
@@ -425,7 +493,8 @@ See [SECURITY.md](./SECURITY.md) for the full security policy.
 - **`Estimated order notional ($...) exceeds max notional cap ($...)`**: raise `--max-notional` explicitly if the order size is intentional, or reduce the order size.
 - **`Provide --address 0x... or set HYPERLIQUID_ACCOUNT_ADDRESS`**: pass `--address 0x...` or set `HYPERLIQUID_ACCOUNT_ADDRESS` for `account`, `orders`, `fills`, or `cancel-all`.
 - **`Unknown flag --... for "screener"` with exit code `2`**: the v0.2.0 commands reject flags they do not support. Check the [command reference](#command-reference).
-- **Unknown Hyperliquid asset errors**: use the Hyperliquid perpetual name, including the lowercase `k` prefix on markets such as `kPEPE`.
+- **`Unknown Hyperliquid symbol "..."`**: the symbol is not a listed Hyperliquid market. Use a perpetual such as `BTC` or `kPEPE`, a spot pair such as `PURR/USDC` or `HYPE/USDC`, or a HIP-3 market such as `xyz:TSLA` (see [Hyperliquid symbols](#hyperliquid-symbols-perpetuals-spot-and-hip-3)). Exchange pair names such as `BTCUSDT` are not Hyperliquid coins.
+- **`No mid price returned for ...`**: every requested `mids --symbols` entry resolved, but Hyperliquid returned no mid for it, for example a delisted market. Remove it from the list or check the market on Hyperliquid.
 - **Which network am I using?** Mainnet by default. Pass `--testnet` or set `HYPERLIQUID_TESTNET=true`; dry-run and live order output includes a `network` field.
 - **Node version error**: confirm `node -v` is `v20.0.0` or newer.
 
