@@ -77,7 +77,8 @@ export async function fetchMids(
   const entries = Object.entries(mids)
     .filter(([sym]) => {
       if (filterSet) return filterSet.has(sym.toUpperCase());
-      return !sym.startsWith("@");
+      // allMids also returns spot books ("@<index>", "PURR/USDC") and outcome sides ("#<id>").
+      return !sym.startsWith("@") && !sym.startsWith("#") && !sym.includes("/");
     })
     .map(([symbol, mid]) => ({ symbol, mid }))
     .sort((a, b) => a.symbol.localeCompare(b.symbol));

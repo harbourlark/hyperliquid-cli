@@ -1,6 +1,5 @@
 # hyperliquid-cli
 
-[![npm version](https://img.shields.io/npm/v/hyperliquid-cli.svg)](https://www.npmjs.com/package/hyperliquid-cli)
 [![CI](https://github.com/harbourlark/hyperliquid-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/harbourlark/hyperliquid-cli/actions/workflows/ci.yml)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-blue.svg)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-green.svg)](https://nodejs.org/)
@@ -20,13 +19,13 @@ Inspect live mid prices, L2 order books, order book imbalance and depth, funding
 - **Dry-run-first order lifecycle**: `limit`, `market`, `close`, `cancel`, `cancel-all`, and `leverage` resolve the Hyperliquid asset index, fetch live reference mids, enforce `--max-notional` (default `$1000`), and print the exact typed request payload unless `--live` is passed explicitly.
 - **Mainnet and testnet support**: pass `--testnet` (or set `HYPERLIQUID_TESTNET=true`) to target Hyperliquid testnet.
 - **Human tables or JSON output**: pass `--json` on any command for shell automation, CI checks, or piping into `jq`.
-- **Importable TypeScript library**: reuse the same typed helpers (`createClient`, `fetchMarkets`, `fetchOrderBook`, `executeLimitOrder`, etc.) in Node.js scripts, and import the pure analytics functions from `hyperliquid-cli` or `hyperliquid-cli/analytics`.
+- **Importable TypeScript library**: reuse the same typed helpers (`createClient`, `fetchMarkets`, `fetchOrderBook`, `executeLimitOrder`, etc.) in Node.js scripts, and import the pure analytics functions from the package root or its `./analytics` subpath.
 
-## Quick start
+## Installation
 
-Requires Node.js 20+.
+Requires Node.js 20 or newer.
 
-Clone and build from source:
+This project is distributed from GitHub and is **not published to npm**. The `hyperliquid-cli` name on the npm registry belongs to an unrelated project, so `npm install hyperliquid-cli` and `npx hyperliquid-cli` do not install this CLI. Clone and build from source instead:
 
 ```bash
 git clone https://github.com/harbourlark/hyperliquid-cli.git
@@ -36,26 +35,44 @@ npm run build
 npm test
 ```
 
+Every command is then run through the built entry point:
+
+```bash
+node dist/cli.js --help
+node dist/cli.js --version
+```
+
+To get a `hyperliquid-cli` command on your `PATH`, link the local build (pick a different alias if another tool already uses that name):
+
+```bash
+npm link
+hyperliquid-cli markets --limit 10
+```
+
+The examples below use `node dist/cli.js`, which works without linking.
+
+## Quick start
+
 Run public market commands immediately with zero configuration:
 
 ```bash
-# Top 15 perpetual markets by 24h volume
-node dist/cli.js markets --limit 15
+# Top perpetual markets by 24h volume
+node dist/cli.js markets --limit 6
 
 # Live mid prices for selected coins
 node dist/cli.js mids --symbols BTC,ETH,SOL,HYPE
 
 # L2 order book snapshot with spread in bps
-node dist/cli.js book BTC --depth 8
+node dist/cli.js book BTC --depth 4
 
 # Order book imbalance, spread, and depth bands within 0.1%, 0.5%, and 1% of mid
-node dist/cli.js imbalance BTC --depth 20
+node dist/cli.js imbalance ETH --depth 20
 
 # Most negative funding rates among markets with at least $1M 24h volume
-node dist/cli.js funding --side negative --min-volume 1000000 --limit 10
+node dist/cli.js funding --side negative --min-volume 1000000 --limit 5
 
-# Perpetuals screener ranked by turnover (24h volume divided by open interest)
-node dist/cli.js screener --sort turnover --min-oi 5000000
+# Perpetuals screener ranked by open interest
+node dist/cli.js screener --sort oi --limit 5
 
 # Read-only account summary, open orders, and fills for any address
 node dist/cli.js account --address 0x0000000000000000000000000000000000000000
@@ -63,7 +80,61 @@ node dist/cli.js orders --address 0x0000000000000000000000000000000000000000
 node dist/cli.js fills --address 0x0000000000000000000000000000000000000000 --limit 10
 ```
 
-Verify everything against live Hyperliquid mainnet (read-only + dry-run, zero keys required):
+### Example output
+
+Captured from read-only Hyperliquid mainnet commands on 27 December 2026. Live values change constantly, so your output will differ.
+
+```text
+$ node dist/cli.js markets --limit 6
+SYMBOL  MARK       FUNDING 8H  OPEN INTEREST  24H VOL   MAX LEV
+------  ---------  ----------  -------------  --------  -------
+BTC     49,604.00  +0.0061%    $2.51B         $1.42B    40x
+ETH     1,589.70   -0.0016%    $1.04B         $225.09M  25x
+SOL     60.2096    +0.0080%    $293.11M       $106.26M  20x
+ZEC     806.4000   +0.0100%    $296.61M       $89.83M   10x
+HYPE    68.9550    +0.0100%    $1.31B         $80.70M   10x
+XMR     389.2500   -0.0132%    $49.72M        $21.23M   5x
+
+$ node dist/cli.js book BTC --depth 4
+BTC L2 Order Book (spread: 0.20 bps)
+BID SIZE  BID PX     ASK PX     ASK SIZE
+--------  ---------  ---------  --------
+2.6750    49,595.00  49,596.00  13.1893
+2.0031    49,594.00  49,597.00  0.0120
+0.1762    49,593.00  49,598.00  0.2610
+0.0005    49,592.00  49,599.00  3.4003
+
+$ node dist/cli.js imbalance ETH --depth 20
+ETH order book analytics (20 levels per side, pressure: bid-heavy)
+Best bid: 1,589.30 | Best ask: 1,589.40 | Mid: 1,589.35 | Micro-price: 1,589.38
+Spread: 0.63 bps | Imbalance: +0.158 | Bid depth: $7.62M (437 orders) | Ask depth: $5.54M (300 orders)
+BAND     BID SIZE    ASK SIZE    BID USD  ASK USD  IMBALANCE
+-------  ----------  ----------  -------  -------  ---------
++/-0.1%  3,501.7466  2,556.8058  $5.56M   $4.07M   +0.155
++/-0.5%  4,796.8969  3,483.4365  $7.62M   $5.54M   +0.158
++/-1%    4,796.8969  3,483.4365  $7.62M   $5.54M   +0.158
+
+$ node dist/cli.js funding --side negative --min-volume 1000000 --limit 5
+Hyperliquid funding (negative): 37 markets, 24 positive, 13 negative, median hourly +0.0013%
+SYMBOL   MARK      FUNDING 1H  FUNDING 8H  ANNUALISED  OPEN INTEREST  24H VOL
+-------  --------  ----------  ----------  ----------  -------------  -------
+INIT     0.242820  -0.5000%    -4.0000%    -4380.00%   $1.42M         $5.96M
+BIGTIME  0.005381  -0.3292%    -2.6336%    -2883.78%   $1.19M         $3.08M
+MOVE     0.004307  -0.0773%    -0.6181%    -676.80%    $824.9K        $2.01M
+DYM      0.008440  -0.0375%    -0.2996%    -328.11%    $309.6K        $1.11M
+kPEPE    0.003793  -0.0062%    -0.0498%    -54.51%     $14.87M        $5.76M
+
+$ node dist/cli.js screener --sort oi --limit 5
+SYMBOL  MARK       24H CHG  24H VOL   OPEN INTEREST  VOL/OI  FUNDING ANN  PREMIUM    MAX LEV
+------  ---------  -------  --------  -------------  ------  -----------  ---------  -------
+BTC     49,596.00  +1.41%   $1.42B    $2.51B         0.56    +6.45%       -4.29 bps  40x
+HYPE    68.9350    -0.17%   $80.70M   $1.31B         0.06    +10.95%      +0.00 bps  10x
+ETH     1,589.30   +1.69%   $225.10M  $1.03B         0.22    -2.19%       -5.03 bps  25x
+ZEC     806.1500   +0.59%   $89.83M   $296.51M       0.30    +10.95%      +0.00 bps  10x
+SOL     60.2000    +0.74%   $106.28M  $293.06M       0.36    +8.47%       -4.88 bps  20x
+```
+
+Verify everything against live Hyperliquid mainnet (read-only and dry-run, zero keys required):
 
 ```bash
 npm run smoke
@@ -73,9 +144,9 @@ npm run smoke
 
 | Command | Arguments & flags | Key required | Description |
 | --- | --- | --- | --- |
-| `mids` | `[--symbols BTC,ETH,SOL] [--limit 25]` | No | Fetch live mid prices for all or selected perpetuals |
+| `mids` | `[--symbols BTC,ETH,SOL] [--limit 25]` | No | Fetch live mid prices for perpetuals, all (alphabetical, spot and outcome coins excluded) or selected symbols |
 | `book` | `<SYMBOL> [--depth 10]` | No | Fetch L2 order book bids, asks, and spread in bps |
-| `markets` | `[--sort volume\|oi\|funding] [--limit 20]` | No | List perpetual markets sorted by 24h volume, open interest, or funding |
+| `markets` | `[--sort volume\|oi\|funding] [--limit 20]` | No | List perpetual markets sorted by 24h volume, open interest, or absolute 8h funding |
 | `imbalance` | `<SYMBOL> [--depth 20] [--bands 0.1,0.5,1]` | No | Order book spread, micro-price, bid/ask depth, notional imbalance, and depth bands |
 | `funding` | `[--side both\|positive\|negative] [--limit 20] [--min-volume 0] [--min-annualised 0]` | No | Rank funding rate extremes with hourly, 8h, and annualised funding |
 | `screener` | `[--sort volume\|oi\|turnover\|change\|funding\|premium] [--limit 20] [--min-volume 0] [--min-oi 0] [--min-change 0]` | No | Screen perpetuals by volume, open interest, turnover, 24h change, funding, or premium |
@@ -88,6 +159,10 @@ npm run smoke
 | `cancel` | `<SYMBOL> --oid <ID> \| --cloid <0x...> [--live]` | Only with `--live` | Preview or cancel a single order by OID or client order ID |
 | `cancel-all` | `[--symbol <SYMBOL>] [--address 0x...] [--live]` | Only with `--live` | Preview or cancel all open orders (optionally filtered by symbol) |
 | `leverage` | `<SYMBOL> <1..100> [--isolated] [--live]` | Only with `--live` | Preview or update cross/isolated leverage for a market |
+| `--help`, `-h` | | No | Print the built-in usage summary |
+| `--version`, `-v` | | No | Print the CLI version |
+
+Value flags accept either `--limit 10` or `--limit=10`. `--max-notional` applies to `limit` and `market`; reduce-only orders skip the notional check.
 
 ### Global flags & environment variables
 
@@ -95,10 +170,29 @@ npm run smoke
 | --- | --- | --- |
 | `--testnet` / `HYPERLIQUID_TESTNET=true` | `false` | Target Hyperliquid testnet instead of mainnet |
 | `--json` | `false` | Emit machine-readable JSON for piping into `jq` or scripts |
-| `--max-notional <USD>` | `1000` | Reject orders whose estimated USD notional exceeds this cap |
+| `--max-notional <USD>` | `1000` | Reject `limit` and `market` orders whose estimated USD notional exceeds this cap |
+| `MAX_NOTIONAL_USD` | `1000` | Default notional cap when `--max-notional` is omitted |
 | `--live` | `false` | Sign and broadcast mutating requests (dry-run when omitted) |
-| `HYPERLIQUID_PRIVATE_KEY` | unset | Dedicated API/agent wallet private key (only needed with `--live`) |
+| `HYPERLIQUID_PRIVATE_KEY` | unset | Dedicated Hyperliquid API/agent wallet private key (only needed with `--live`) |
 | `HYPERLIQUID_ACCOUNT_ADDRESS` | unset | Master account address when signing via an API/agent wallet or reading account data |
+
+The CLI reads environment variables from the process environment. It does not load `.env` files itself, so export variables in your shell or start Node.js with `node --env-file=.env dist/cli.js ...` on Node.js 20.6 or newer (keep any `.env` file out of version control).
+
+### Configuration examples
+
+```bash
+# Always query testnet in this shell session
+export HYPERLIQUID_TESTNET=true
+node dist/cli.js markets --limit 5
+
+# Use one address for every account lookup
+export HYPERLIQUID_ACCOUNT_ADDRESS=0x0000000000000000000000000000000000000000
+node dist/cli.js account
+node dist/cli.js orders --json | jq 'length'
+
+# Lower the default notional guard for dry-runs
+MAX_NOTIONAL_USD=250 node dist/cli.js market BTC buy 0.01
+```
 
 ## Market intelligence commands (v0.2.0)
 
@@ -149,7 +243,7 @@ Every mutating command runs in **dry-run mode** unless `--live` is passed. It re
 
 ```bash
 # Dry-run a post-only limit buy (no key needed)
-node dist/cli.js limit ETH buy 0.1 2000 --post-only
+node dist/cli.js limit ETH buy 0.1 1500 --post-only
 
 # Dry-run a market order with a custom notional guard
 node dist/cli.js market SOL buy 1 --slippage 0.01 --max-notional 500
@@ -162,27 +256,101 @@ node dist/cli.js cancel ETH --oid 123456789
 node dist/cli.js cancel ETH --cloid 0x00000000000000000000000000000001
 ```
 
-To broadcast a real request, set `HYPERLIQUID_PRIVATE_KEY` (and `HYPERLIQUID_ACCOUNT_ADDRESS` when signing with a dedicated API/agent wallet) and pass `--live`:
+Example dry-run output (mainnet, 27 December 2026):
+
+```json
+{
+  "dryRun": true,
+  "network": "mainnet",
+  "action": "limit",
+  "symbol": "ETH",
+  "assetId": 1,
+  "midPrice": "1589.35",
+  "estimatedNotionalUsd": 150,
+  "request": {
+    "symbol": "ETH",
+    "side": "buy",
+    "size": "0.1",
+    "price": "1500",
+    "postOnly": true,
+    "reduceOnly": false
+  }
+}
+```
+
+Order, cancel, and leverage commands always print JSON, with or without `--json`.
+
+To broadcast a real request, provide `HYPERLIQUID_PRIVATE_KEY` (and `HYPERLIQUID_ACCOUNT_ADDRESS` when signing with a dedicated API/agent wallet) through your environment and pass `--live`. Check the flow on Hyperliquid testnet first:
 
 ```bash
-# Check the order flow on Hyperliquid testnet first, without risking real money
-HYPERLIQUID_PRIVATE_KEY=0x... node dist/cli.js limit ETH buy 0.05 2000 --post-only --testnet --live
+# HYPERLIQUID_PRIVATE_KEY is read from the environment, never typed inline
+node dist/cli.js limit ETH buy 0.05 2000 --post-only --testnet --live
 ```
 
 ## Scripting with `--json` and `jq`
 
 ```bash
-# Top 5 funding rates on Hyperliquid
-node dist/cli.js markets --sort funding --limit 5 --json | jq '.[] | {symbol, markPx, funding}'
+# Markets with the largest absolute funding, with the 8h rate
+node dist/cli.js markets --sort funding --limit 3 --json | jq '.[] | {symbol, markPx, funding8hPct}'
 
-# Check BTC top-of-book spread in bps
+# BTC top-of-book prices and spread in bps
 node dist/cli.js book BTC --depth 1 --json | jq '{bestBid: .bids[0].price, bestAsk: .asks[0].price, spreadBps}'
+
+# Order book pressure label for SOL
+node dist/cli.js imbalance SOL --json | jq -r '.pressure'
+
+# Annualised funding for the top funding extremes
+node dist/cli.js funding --json | jq '.rows[0:3][] | {symbol, fundingAnnualisedPct}'
+
+# Turnover ranking as CSV
+node dist/cli.js screener --sort turnover --min-oi 5000000 --json \
+  | jq -r '.[] | [.symbol, .volumeToOiRatio, .openInterestUsd] | @csv'
+
+# Number of open orders for an address
+node dist/cli.js orders --address 0x0000000000000000000000000000000000000000 --json | jq 'length'
+
+# Stop a script when a command fails, using the exit code
+if ! node dist/cli.js funding --side negative --json > funding.json; then
+  echo "funding query failed with exit code $?" >&2
+fi
 ```
+
+Example `jq` output for the funding query:
+
+```json
+{
+  "symbol": "INIT",
+  "fundingAnnualisedPct": -4380
+}
+{
+  "symbol": "BIGTIME",
+  "fundingAnnualisedPct": -2892.307596
+}
+{
+  "symbol": "MOVE",
+  "fundingAnnualisedPct": -681.8093712
+}
+```
+
+JSON shapes by command:
+
+| Command | JSON shape |
+| --- | --- |
+| `mids` | Array of `{ symbol, mid }` |
+| `book` | `{ symbol, time, bestBid, bestAsk, spreadBps, bids[], asks[] }` with `price`, `size`, `orders` per level |
+| `markets` | Array of `{ symbol, markPx, midPx, fundingHourlyPct, funding8hPct, openInterestUsd, dayVolumeUsd, maxLeverage }` |
+| `imbalance` | Metrics object with `spreadBps`, `microPrice`, `imbalance`, `pressure`, depth totals, and `bands[]` |
+| `funding` | `{ side, marketsConsidered, positiveCount, negativeCount, medianHourlyPct, rows[] }` |
+| `screener` | Array of perpetual snapshots (`markPx`, `change24hPct`, `dayVolumeUsd`, `openInterestUsd`, `volumeToOiRatio`, `fundingAnnualisedPct`, `premiumBps`, `maxLeverage`, ...) |
+| `account`, `orders`, `fills` | The Hyperliquid API responses as returned through `@siebly/hyperliquid-api` |
+| Order and leverage commands | `{ dryRun, network, action, symbol, assetId, request, response? }` |
 
 ## Programmatic usage
 
+The library is consumed from the built clone. From a script inside the repository:
+
 ```ts
-import { createClient, fetchMarkets, executeLimitOrder } from "hyperliquid-cli";
+import { createClient, fetchMarkets, executeLimitOrder } from "./dist/index.js";
 
 const client = createClient({ testnet: true });
 const topMarkets = await fetchMarkets(client, "volume", 5);
@@ -201,11 +369,13 @@ const preview = await executeLimitOrder(client, {
 console.log(preview);
 ```
 
+From another project on the same machine, install the clone by path (`npm install /path/to/hyperliquid-cli`), which registers it under the name `hyperliquid-cli` inside that project only, or import the built files by relative path.
+
 Pure analytics on data you already fetched, or live analytics through the SDK client:
 
 ```ts
-import { createClient, fetchFundingRanking, fetchOrderBookMetrics } from "hyperliquid-cli";
-import { computeOrderBookMetrics, rankFunding, buildPerpSnapshots } from "hyperliquid-cli/analytics";
+import { createClient, fetchFundingRanking, fetchOrderBookMetrics } from "./dist/index.js";
+import { computeOrderBookMetrics } from "./dist/analytics.js";
 
 const client = createClient();
 
@@ -224,6 +394,8 @@ const metrics = computeOrderBookMetrics(
 );
 ```
 
+For direct access to every Hyperliquid REST info endpoint, exchange action, and WebSocket subscription, use the underlying SDK [`@siebly/hyperliquid-api`](https://www.npmjs.com/package/@siebly/hyperliquid-api) and its [documentation](https://docs.siebly.com/hyperliquid/).
+
 ## Testing
 
 ```bash
@@ -236,18 +408,25 @@ npm run smoke
 
 ## Security & key handling
 
-- Always use a dedicated Hyperliquid API/agent wallet with zero withdrawal permissions and only the minimum permissions needed for your workflow, rather than your primary wallet key.
+- Public market and read-only account commands never need a private key. Only `--live` requests sign anything.
+- Always use a dedicated Hyperliquid API/agent wallet with no withdrawal or transfer rights and only the minimum permissions needed for your workflow, rather than your primary wallet key. Set `HYPERLIQUID_ACCOUNT_ADDRESS` to the master account address when signing with an agent wallet.
 - Where your infrastructure or exchange API supports IP restrictions, apply strict IP whitelists and grant only the minimum API key permissions required.
-- Keep private keys in environment variables or a secret manager (never commit `.env` files or pass keys in shared shell histories).
-- Verify payloads in default dry-run mode, and use `--testnet` as a playground to check that order signing and submission work as expected without risking real money.
+- Keep private keys in environment variables or a secret manager. Never commit `.env` files, and never type a key inline on the command line, where it can be captured in shared shell histories or process listings.
+- Review payloads in default dry-run mode, keep `--max-notional` (or `MAX_NOTIONAL_USD`) at a level you are comfortable with, and use `--testnet` to check that order signing and submission work as expected before passing `--live` on mainnet.
+- Revoke or replace an agent wallet from the Hyperliquid app if you suspect its key has been exposed.
 
 See [SECURITY.md](./SECURITY.md) for the full security policy.
 
-## Troubleshooting
+## Troubleshooting and FAQ
 
+- **`npm install hyperliquid-cli` or `npx hyperliquid-cli` gives a different tool or an error**: this project is not published to npm, and the npm name belongs to an unrelated package. Clone this repository and run `node dist/cli.js` as described under [Installation](#installation).
+- **`Cannot find module ... dist/cli.js`**: run `npm install && npm run build` in the repository root first.
 - **`HYPERLIQUID_PRIVATE_KEY is required when --live is passed`**: omit `--live` for dry-run inspection, or export `HYPERLIQUID_PRIVATE_KEY` in your shell environment.
-- **`Notional exceeds --max-notional`**: raise `--max-notional` explicitly if the order size is intentional, or reduce the order size.
-- **`Provide --address 0x...`**: pass `--address 0x...` or set `HYPERLIQUID_ACCOUNT_ADDRESS` for `account`, `orders`, or `fills`.
+- **`Estimated order notional ($...) exceeds max notional cap ($...)`**: raise `--max-notional` explicitly if the order size is intentional, or reduce the order size.
+- **`Provide --address 0x... or set HYPERLIQUID_ACCOUNT_ADDRESS`**: pass `--address 0x...` or set `HYPERLIQUID_ACCOUNT_ADDRESS` for `account`, `orders`, `fills`, or `cancel-all`.
+- **`Unknown flag --... for "screener"` with exit code `2`**: the v0.2.0 commands reject flags they do not support. Check the [command reference](#command-reference).
+- **Unknown Hyperliquid asset errors**: use the Hyperliquid perpetual name, including the lowercase `k` prefix on markets such as `kPEPE`.
+- **Which network am I using?** Mainnet by default. Pass `--testnet` or set `HYPERLIQUID_TESTNET=true`; dry-run and live order output includes a `network` field.
 - **Node version error**: confirm `node -v` is `v20.0.0` or newer.
 
 ## Documentation & Siebly SDK ecosystem

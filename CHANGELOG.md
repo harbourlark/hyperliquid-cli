@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed `mids` without `--symbols`: the default list now shows perpetual coins only, excluding spot books (`@<index>`, `PURR/USDC`) and outcome sides (`#<id>`) that previously filled the alphabetical output. Explicit `--symbols` lookups are unchanged.
+- Rewrote the README installation section: this project is distributed from GitHub and is not published to npm, and the `hyperliquid-cli` npm name belongs to an unrelated package. Removed the npm version badge that pointed at that package.
+- Added captured mainnet example output, configuration and environment variable examples (including `MAX_NOTIONAL_USD`), more `--json` and `jq` recipes with a JSON shape table, expanded security notes for signing commands, and a troubleshooting and FAQ section. Corrected troubleshooting messages and programmatic import paths to match the built clone.
+
 ## 0.2.0
 
 - Added a pure, typed analytics module (`src/analytics.ts`) for Hyperliquid market intelligence: order book spread, micro-price, depth, and notional imbalance with percentage depth bands; perpetual snapshots with hourly, 8h, and annualised funding, 24h change, premium, and turnover; funding extremes ranking; and a perpetuals volume and open-interest screener.
