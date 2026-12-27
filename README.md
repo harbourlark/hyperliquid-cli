@@ -165,7 +165,7 @@ node dist/cli.js cancel ETH --cloid 0x00000000000000000000000000000001
 To broadcast a real request, set `HYPERLIQUID_PRIVATE_KEY` (and `HYPERLIQUID_ACCOUNT_ADDRESS` when signing with a dedicated API/agent wallet) and pass `--live`:
 
 ```bash
-# Always validate on Hyperliquid testnet first
+# Check the order flow on Hyperliquid testnet first, without risking real money
 HYPERLIQUID_PRIVATE_KEY=0x... node dist/cli.js limit ETH buy 0.05 2000 --post-only --testnet --live
 ```
 
@@ -239,7 +239,7 @@ npm run smoke
 - Always use a dedicated Hyperliquid API/agent wallet with zero withdrawal permissions and only the minimum permissions needed for your workflow, rather than your primary wallet key.
 - Where your infrastructure or exchange API supports IP restrictions, apply strict IP whitelists and grant only the minimum API key permissions required.
 - Keep private keys in environment variables or a secret manager (never commit `.env` files or pass keys in shared shell histories).
-- Verify payloads in default dry-run mode and on `--testnet` before passing `--live` on mainnet.
+- Verify payloads in default dry-run mode, and use `--testnet` as a playground to check that order signing and submission work as expected without risking real money.
 
 See [SECURITY.md](./SECURITY.md) for the full security policy.
 
