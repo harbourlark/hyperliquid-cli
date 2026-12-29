@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added `candles` and `funding-history` commands and library helpers to download Hyperliquid historical data with automatic pagination and CSV or JSON export, plus `examples/hyperliquid-history.ts`.
+
 - Fixed `mids --symbols`: requested symbols are resolved through the SDK, so `KPEPE`, `HYPE/USDC` and `XYZ:TSLA` now match `kPEPE`, `@107` and `xyz:TSLA`. Previously `HYPE/USDC` was dropped and `xyz:TSLA` returned an empty table with exit code 0. A requested symbol with no mid now reports an error.
 - Added active HIP-3 builder-deployed perpetuals to the default `mids` list, `markets`, `funding` and `screener`, and left delisted perpetuals out of the default `mids` list.
 - Fixed HIP-3 dry-run `market`, `limit` and `close` previews, which had no `midPrice`; HIP-3 `market` orders now get an estimated notional and are checked against `--max-notional`.

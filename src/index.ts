@@ -56,3 +56,18 @@ export {
   resolveSymbol,
 } from "./symbols.js";
 export { describeError, formatHyperliquidError } from "./errors.js";
+
+export {
+  fetchCandles,
+  fetchFundingHistory,
+  historyToCsv,
+  parseCandleInterval,
+  parseHistoryTime,
+  resolveHistoryRange,
+  HistoryInputError,
+  type CandleHistory,
+  type CandleInterval,
+  type FundingHistoryResult,
+  type HistoryRange,
+  type HistoryRangeInput,
+} from "./history.js";

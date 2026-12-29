@@ -9,7 +9,7 @@ import { formatHyperliquidError } from "./errors.js";
  * letter case (`KPEPE`, `hype/usdc`, `XYZ:TSLA`). The canonical coin is what `allMids`,
  * `l2Book` and order actions expect, for example `@107` for `HYPE/USDC`.
  */
-export async function resolveSymbol(client: RestClient, input: string): Promise<ResolvedAsset> {
+export async function resolveSymbol(client: Pick<RestClient, "resolveAsset">, input: string): Promise<ResolvedAsset> {
   const symbol = input.trim();
   if (!symbol) {
     throw new Error("Symbol is empty. Pass a Hyperliquid coin such as BTC, kPEPE, HYPE/USDC or xyz:TSLA.");

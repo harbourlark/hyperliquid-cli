@@ -15,6 +15,7 @@ Inspect live mid prices, L2 order books, order book imbalance and depth, funding
 - **Market intelligence (v0.2.0)**: `imbalance` reports spread, micro-price, bid/ask depth, and notional imbalance with percentage depth bands; `funding` ranks funding extremes with hourly, 8h, and annualised rates; `screener` ranks perpetuals by 24h volume, open interest, turnover (volume/OI), 24h change, funding, or premium.
 - **Strict input validation and exit codes**: invalid flags or values on the v0.2.0 commands exit with code `2`, runtime and network failures exit with code `1`, and success exits with `0`.
 - **Offline unit tests**: a zero-network `node:test` suite (`npm test`) covers the pure analytics module and CLI argument validation, and runs in GitHub Actions CI on Node.js 20 and 22.
+- **Historical data exports**: `candles` and `funding-history` download Hyperliquid historical data with automatic pagination, as JSON or CSV.
 - **Read-only wallet inspection**: check `account`, `orders`, and `fills` for any Hyperliquid address (`--address 0x...`).
 - **Dry-run-first order lifecycle**: `limit`, `market`, `close`, `cancel`, `cancel-all`, and `leverage` resolve the Hyperliquid asset index, fetch live reference mids, enforce `--max-notional` (default `$1000`), and print the exact typed request payload unless `--live` is passed explicitly.
 - **Mainnet and testnet support**: pass `--testnet` (or set `HYPERLIQUID_TESTNET=true`) to target Hyperliquid testnet.
@@ -150,6 +151,8 @@ npm run smoke
 | `imbalance` | `<SYMBOL> [--depth 20] [--bands 0.1,0.5,1]` | No | Order book spread, micro-price, bid/ask depth, notional imbalance, and depth bands |
 | `funding` | `[--side both\|positive\|negative] [--limit 20] [--min-volume 0] [--min-annualised 0]` | No | Rank funding rate extremes with hourly, 8h, and annualised funding |
 | `screener` | `[--sort volume\|oi\|turnover\|change\|funding\|premium] [--limit 20] [--min-volume 0] [--min-oi 0] [--min-change 0]` | No | Screen perpetuals by volume, open interest, turnover, 24h change, funding, or premium |
+| `candles` | `<SYMBOL> [--interval 1h] [--hours 24 \| --start DATE] [--end DATE] [--json \| --csv] [--output FILE]` | No | Download historical OHLCV candles for perpetual, spot or HIP-3 markets |
+| `funding-history` | `<SYMBOL> [--hours 168 \| --start DATE] [--end DATE] [--json \| --csv] [--output FILE]` | No | Download paginated historical funding rates for a perpetual market |
 | `account` | `[--address 0x...]` | No (address only) | Show margin summary and open positions for an address |
 | `orders` | `[--address 0x...]` | No (address only) | List open resting orders for an address |
 | `fills` | `[--address 0x...] [--limit 20]` | No (address only) | List recent fills for an address |
@@ -229,13 +232,51 @@ node dist/cli.js screener --sort premium --min-oi 1000000 --json
 
 Each row includes mark price, 24h change, 24h notional volume, open interest in USD, turnover (`VOL/OI`), annualised funding, mark premium over the oracle in bps, and maximum leverage. Delisted markets are excluded.
 
+### Historical Hyperliquid data: candles and funding history
+
+Download Hyperliquid OHLCV candles or funding rates without an API key. Candles work for perpetuals (`BTC`), spot pairs (`HYPE/USDC`) and HIP-3 markets (`xyz:TSLA`). Funding history works for perpetuals, including HIP-3 markets.
+
+```bash
+# Last 24 hours of one-hour BTC candles
+node dist/cli.js candles BTC
+
+# One week of four-hour candles for a spot pair, saved as CSV
+node dist/cli.js candles HYPE/USDC --interval 4h --hours 168 --csv --output hype-usdc-4h.csv
+
+# Daily candles for a fixed date range, as JSON
+node dist/cli.js candles xyz:TSLA --interval 1d --start 2026-12-01 --end 2026-12-15 --json
+
+# 30 days of funding rates, with every page fetched automatically
+node dist/cli.js funding-history BTC --hours 720 --csv > btc-funding.csv
+```
+
+- `--start` and `--end` accept a date such as `2026-12-01`, read as midnight UTC, or a timestamp with a time zone such as `2026-12-01T08:00:00Z` or `2026-12-01T09:00:00+01:00`. Both boundaries are inclusive; a date passed to `--end` is the beginning of that day. An end time in the future is limited to the current time.
+- Without `--start`, the range is the number of hours before the end: 24 for `candles` and 168 for `funding-history` by default. Use `--hours` to change it, but do not combine `--hours` with `--start`. A single request can cover up to 3650 days of candles or 365 days of funding.
+- Hyperliquid retains about the latest 5000 candles per interval. If the returned candles start well after the requested start, the CLI prints a warning to stderr. The newest candle may still be open.
+- Hyperliquid returns 500 funding records per request. The CLI requests further pages until the whole range is covered, so long ranges include the most recent records.
+- `--json` and `--csv` always contain every returned row, oldest first. A table printed to the terminal shows the latest 30 rows. Funding rates and premiums are decimal fractions, as returned by the API.
+- `--output` saves the complete result and never overwrites an existing file.
+
+`examples/hyperliquid-history.ts` downloads 30 days of HYPE spot candles and HYPE funding history through [`@siebly/hyperliquid-api`](https://docs.siebly.com/hyperliquid/):
+
+```bash
+npx tsc -p tsconfig.examples.json
+node dist-examples/examples/hyperliquid-history.js
+
+# Also save both series as CSV files in an existing directory
+mkdir -p historical-data
+node dist-examples/examples/hyperliquid-history.js historical-data
+```
+
+More developer tools are listed on [siebly.io](https://siebly.io), and the full set of exchange SDKs is on [siebly.com](https://siebly.com).
+
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | `0` | Success, help, or version output |
 | `1` | Runtime or network failure, or an error in a v0.1.0 command |
-| `2` | Invalid usage or input on `imbalance`, `funding`, or `screener` (unknown flag, missing value, out-of-range number, unsupported sort) |
+| `2` | Invalid usage or input on `imbalance`, `funding`, `screener`, `candles`, or `funding-history` (unknown flag, missing value, out-of-range number, unsupported sort) |
 
 ## Order & leverage commands (dry-run by default)
 
@@ -342,6 +383,8 @@ JSON shapes by command:
 | `imbalance` | Metrics object with `spreadBps`, `microPrice`, `imbalance`, `pressure`, depth totals, and `bands[]` |
 | `funding` | `{ side, marketsConsidered, positiveCount, negativeCount, medianHourlyPct, rows[] }` |
 | `screener` | Array of perpetual snapshots (`markPx`, `change24hPct`, `dayVolumeUsd`, `openInterestUsd`, `volumeToOiRatio`, `fundingAnnualisedPct`, `premiumBps`, `maxLeverage`, ...) |
+| `candles` | `{ symbol, market, interval, startTime, endTime, count, candles[], warnings[] }`; candles use the SDK `Candle` fields |
+| `funding-history` | `{ symbol, market, startTime, endTime, count, history[], summary, warnings[] }` |
 | `account`, `orders`, `fills` | The Hyperliquid API responses as returned through `@siebly/hyperliquid-api` |
 | Order and leverage commands | `{ dryRun, network, action, symbol, assetId, request, response? }` |
 

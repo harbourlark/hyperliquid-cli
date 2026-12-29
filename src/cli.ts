@@ -1,6 +1,18 @@
 #!/usr/bin/env node
 import { describeError } from "./errors.js";
-import type { OrderSide } from "@siebly/hyperliquid-api";
+import { RestClient, type OrderSide } from "@siebly/hyperliquid-api";
+import { lstat, writeFile } from "node:fs/promises";
+import {
+  HistoryInputError,
+  fetchCandles,
+  fetchFundingHistory,
+  historyToCsv,
+  parseCandleInterval,
+  resolveHistoryRange,
+  type CandleHistory,
+  type CandleInterval,
+  type FundingHistoryResult,
+} from "./history.js";
 import { createClient, requirePrivateKey, resolveReadAddress } from "./client.js";
 import {
   executeCancel,
@@ -38,6 +50,10 @@ MARKET INTELLIGENCE COMMANDS (no key required, v0.2.0)
   imbalance <SYMBOL> [--depth 20] [--bands 0.1,0.5,1]
   funding [--side both|positive|negative] [--limit 20] [--min-volume 0] [--min-annualised 0]
   screener [--sort volume|oi|turnover|change|funding|premium] [--limit 20] [--min-volume 0] [--min-oi 0] [--min-change 0]
+
+HISTORICAL DATA COMMANDS (no key required)
+  candles <SYMBOL> [--interval 1h] [--hours 24 | --start DATE] [--end DATE] [--json | --csv] [--output FILE]
+  funding-history <SYMBOL> [--hours 168 | --start DATE] [--end DATE] [--json | --csv] [--output FILE]
 
 ACCOUNT COMMANDS (requires --address 0x... or HYPERLIQUID_ACCOUNT_ADDRESS)
   account [--address 0x...]
@@ -83,6 +99,11 @@ const VALUE_FLAGS = new Set([
   "min-oi",
   "min-annualised",
   "min-change",
+  "interval",
+  "hours",
+  "start",
+  "end",
+  "output",
 ]);
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -142,12 +163,15 @@ const BOOLEAN_FLAGS = new Set([
   "post-only",
   "reduce-only",
   "isolated",
+  "csv",
 ]);
 
 const COMMAND_FLAGS: Record<string, readonly string[]> = {
   imbalance: ["depth", "bands"],
   funding: ["side", "limit", "min-volume", "min-annualised"],
   screener: ["sort", "limit", "min-volume", "min-oi", "min-change"],
+  candles: ["interval", "hours", "start", "end", "output"],
+  "funding-history": ["hours", "start", "end", "output"],
 };
 
 /** Exit code 2 marks invalid usage or input; exit code 1 marks runtime or network failures. */
@@ -211,7 +235,10 @@ function validateNewCommandArgs(
     }
     if (value === true) throw new UsageError(`--${key} requires a value.`);
   }
-  const maxPositionals = command === "imbalance" ? 2 : 1;
+  if (flags.has("csv") && command !== "candles" && command !== "funding-history") {
+    throw new UsageError('--csv is only supported by "candles" and "funding-history".');
+  }
+  const maxPositionals = command === "imbalance" || command === "candles" || command === "funding-history" ? 2 : 1;
   if (positionals.length > maxPositionals) {
     throw new UsageError(`Unexpected argument "${positionals[maxPositionals]}" for "${command}".`);
   }
@@ -413,6 +440,105 @@ async function main(): Promise<void> {
         ]);
       }
       console.log(renderTable(["BID SIZE", "BID PX", "ASK PX", "ASK SIZE"], rows));
+      return;
+    }
+
+    case "candles":
+    case "funding-history": {
+      const symbol = positionals[1];
+      const usage =
+        command === "candles"
+          ? "Usage: hyperliquid-cli candles <SYMBOL> [--interval 1h] [--hours 24 | --start DATE] [--end DATE] [--json | --csv] [--output FILE]"
+          : "Usage: hyperliquid-cli funding-history <SYMBOL> [--hours 168 | --start DATE] [--end DATE] [--json | --csv] [--output FILE]";
+      if (!symbol || !symbol.trim()) throw new UsageError(usage);
+      const asCsv = flags.get("csv") === true;
+      if (asCsv && asJson) throw new UsageError("Use either --json or --csv, not both.");
+
+      let range: ReturnType<typeof resolveHistoryRange>;
+      let interval: CandleInterval = "1h";
+      try {
+        range = resolveHistoryRange(command, {
+          hours: flags.has("hours") ? getIntFlag(flags, "hours", 24, command === "candles" ? 3650 * 24 : 365 * 24) : undefined,
+          start: getStringFlag(flags, "start"),
+          end: getStringFlag(flags, "end"),
+        });
+        interval = parseCandleInterval(getStringFlag(flags, "interval") ?? "1h");
+      } catch (err) {
+        if (err instanceof HistoryInputError) throw new UsageError(err.message);
+        throw err;
+      }
+
+      const output = getStringFlag(flags, "output");
+      if (output !== undefined) {
+        if (!output.trim()) throw new UsageError("--output requires a file path.");
+        try {
+          await lstat(output);
+          throw new UsageError("Output file already exists: " + output + ". Choose another path or remove the existing file first.");
+        } catch (err) {
+          if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) throw err;
+        }
+      }
+
+      const publicClient = new RestClient({ testnet });
+      let data: CandleHistory | FundingHistoryResult;
+      try {
+        data =
+          command === "candles"
+            ? await fetchCandles(publicClient, symbol, { ...range, interval })
+            : await fetchFundingHistory(publicClient, symbol, range);
+      } catch (err) {
+        if (err instanceof HistoryInputError) throw new UsageError(err.message);
+        throw err;
+      }
+      for (const warning of data.warnings) console.error("Warning: " + warning);
+
+      let content: string;
+      if (asCsv) {
+        content = historyToCsv(data);
+      } else if (asJson) {
+        content = JSON.stringify(data, null, 2) + "\n";
+      } else if ("candles" in data) {
+        const shown = output !== undefined ? data.candles : data.candles.slice(-30);
+        if (shown.length < data.count) {
+          console.error("Showing the latest " + shown.length + " of " + data.count + " candles. Use --json, --csv or --output for all of them.");
+        }
+        content =
+          "Hyperliquid " + data.symbol + " candles (" + data.interval + "): " + data.count + " rows\n" +
+          renderTable(
+            ["OPEN TIME (UTC)", "OPEN", "HIGH", "LOW", "CLOSE", "VOLUME", "TRADES"],
+            shown.map((c) => [new Date(c.t).toISOString(), c.o, c.h, c.l, c.c, c.v, String(c.n)]),
+          ) + "\n";
+      } else {
+        const shown = output !== undefined ? data.history : data.history.slice(-30);
+        if (shown.length < data.count) {
+          console.error("Showing the latest " + shown.length + " of " + data.count + " funding records. Use --json, --csv or --output for all of them.");
+        }
+        content =
+          "Hyperliquid " + data.symbol + " funding history: " + data.count + " rows\n" +
+          renderTable(
+            ["TIME (UTC)", "FUNDING RATE", "PREMIUM"],
+            shown.map((f) => [new Date(f.time).toISOString(), f.fundingRate, f.premium]),
+          ) + "\n";
+        if (data.summary) {
+          content +=
+            "Sum of funding rates: " + (data.summary.cumulativeFundingRate * 100).toFixed(6) +
+            "%, average: " + (data.summary.averageFundingRate * 100).toFixed(6) + "%\n";
+        }
+      }
+
+      if (output !== undefined) {
+        try {
+          await writeFile(output, content, { encoding: "utf8", flag: "wx" });
+        } catch (err) {
+          if (err instanceof Error && "code" in err && err.code === "EEXIST") {
+            throw new UsageError("Output file already exists: " + output + ". Choose another path or remove the existing file first.");
+          }
+          throw err;
+        }
+        console.error("Wrote " + data.count + " rows to " + output);
+      } else {
+        process.stdout.write(content);
+      }
       return;
     }
 
