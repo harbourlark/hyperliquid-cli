@@ -334,6 +334,20 @@ The read-only `watch` command streams perpetual, spot and HIP-3 markets over Web
 
 `--depth` controls how many order book levels are used for bid and ask values, from 1 to 20. Libraries can call `watchMarkets()` with a `signal` and an `onEvent` callback.
 
+### `margin` and `margin-account`: margin tiers and leverage
+
+```sh
+# Compare margin at several leverage settings for a default position value of 1000
+hyperliquid-cli margin BTC
+hyperliquid-cli margin ETH --size 2 --leverage 5
+hyperliquid-cli margin xyz:TSLA --notional 5000 --json
+
+# Read a wallet's margin on the default perpetual DEX and a HIP-3 DEX
+hyperliquid-cli margin-account --address 0xYOUR_PUBLIC_WALLET --dexes main,xyz --csv --output margin.csv
+```
+
+Both commands are read-only. `margin-account` reads every perpetual DEX unless you pass `--dexes`, and keeps each DEX's amounts in its own collateral token. The library exports `fetchMarginReport()` and `fetchAccountMargin()`. For details, see the [Hyperliquid positions API guide](https://docs.siebly.com/hyperliquid/guides/hyperliquid-positions-api.html).
+
 ### Exit codes
 
 | Code | Meaning |

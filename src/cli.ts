@@ -37,6 +37,14 @@ import {
   fetchOrderBook,
 } from "./commands.js";
 import { formatNum, formatPrice, formatUsd, renderTable } from "./format.js";
+import {
+  fetchAccountMargin,
+  fetchMarginReport,
+  MarginInputError,
+  parseMarginNumber,
+  validateMarginOptions,
+} from "./margin.js";
+import { accountMarginRows, marginReportRows, marginToCsv, type MarginCsvRow } from "./margin-output.js";
 
 const VERSION = "0.2.0";
 
@@ -50,6 +58,8 @@ PUBLIC MARKET COMMANDS (no key required)
   mids [--symbols BTC,ETH,SOL] [--limit 25]
   book <SYMBOL> [--depth 10]
   markets [--sort volume|oi|funding] [--limit 20]
+  margin <SYMBOL> [--notional 1000 | --size SIZE] [--leverage N] [--json | --csv] [--output FILE]
+  margin-account [--address 0x...] [--dexes main,xyz] [--json | --csv] [--output FILE]
 
 MARKET INTELLIGENCE COMMANDS (no key required, v0.2.0)
   imbalance <SYMBOL> [--depth 20] [--bands 0.1,0.5,1]
@@ -91,6 +101,8 @@ interface ParsedArgs {
 }
 
 const VALUE_FLAGS = new Set([
+  "notional",
+  "leverage",
   "type",
   "token",
   "direction",
@@ -194,6 +206,8 @@ const BOOLEAN_FLAGS = new Set([
 ]);
 
 const COMMAND_FLAGS: Record<string, readonly string[]> = {
+  margin: ["notional", "size", "leverage", "output"],
+  "margin-account": ["address", "dexes", "output"],
   ledger: ["address", "hours", "start", "end", "type", "token", "direction", "counterparty", "min-amount", "group", "limit", "max-pages", "output"],
   watch: ["symbols", "every", "duration", "depth", "alert-percent", "large-trade", "output"],
   imbalance: ["depth", "bands"],
@@ -265,10 +279,10 @@ function validateNewCommandArgs(
     }
     if (value === true) throw new UsageError(`--${key} requires a value.`);
   }
-  if (flags.has("csv") && command !== "candles" && command !== "funding-history" && command !== "portfolio" && command !== "ledger") {
-    throw new UsageError('--csv is only supported by "candles", "funding-history", "portfolio" and "ledger".');
+  if (flags.has("csv") && command !== "candles" && command !== "funding-history" && command !== "portfolio" && command !== "ledger" && command !== "margin" && command !== "margin-account") {
+      throw new UsageError('--csv is only supported by "candles", "funding-history", "portfolio", "ledger", "margin" and "margin-account".');
   }
-  const maxPositionals = command === "imbalance" || command === "candles" || command === "funding-history" ? 2 : 1;
+  const maxPositionals = command === "margin" || command === "imbalance" || command === "candles" || command === "funding-history" ? 2 : 1;
   if (positionals.length > maxPositionals) {
     throw new UsageError(`Unexpected argument "${positionals[maxPositionals]}" for "${command}".`);
   }
@@ -393,6 +407,75 @@ async function main(): Promise<void> {
   const client = createClient({ testnet });
 
   switch (command) {
+    case "margin":
+    case "margin-account": {
+      try {
+        if (live) throw new UsageError('The "' + command + '" command is read-only and does not support --live.');
+        const asCsv = flags.has("csv");
+        if (asCsv && asJson) throw new UsageError("Use either --json or --csv, not both.");
+        const publicClient = new RestClient({ testnet });
+        let data: unknown;
+        let rows: MarginCsvRow[];
+        let heading = "";
+        if (command === "margin") {
+          const symbol = positionals[1];
+          if (!symbol) throw new UsageError("Usage: hyperliquid-cli margin <SYMBOL> [--notional 1000 | --size SIZE] [--leverage N]");
+          const options = {
+            notional: parseMarginNumber(getStringFlag(flags, "notional"), "--notional"),
+            size: parseMarginNumber(getStringFlag(flags, "size"), "--size"),
+            leverage: parseMarginNumber(getStringFlag(flags, "leverage"), "--leverage"),
+          };
+          validateMarginOptions(options);
+          const report = await fetchMarginReport(publicClient, symbol, options);
+          data = report;
+          rows = marginReportRows(report);
+          heading = [
+            report.symbol + " | " + report.marginMode + " | mark " + formatPrice(report.markPrice) +
+              " | maximum leverage " + report.maxLeverage + "x",
+            "",
+            renderTable(
+              ["FROM", "TO", "MAX LEV", "MAINTENANCE RATE", "DEDUCTION"],
+              report.tiers.map((tier) => [
+                formatNum(tier.lowerBound),
+                tier.upperBound === null ? "-" : formatNum(tier.upperBound),
+                tier.maxLeverage + "x",
+                formatNum(tier.maintenanceRate * 100, 3) + "%",
+                formatNum(tier.maintenanceDeduction),
+              ]),
+            ),
+            "",
+          ].join("\n");
+        } else {
+          const address = getStringFlag(flags, "address") ?? process.env.HYPERLIQUID_ACCOUNT_ADDRESS;
+          if (!address) throw new UsageError("Provide --address 0x... or HYPERLIQUID_ACCOUNT_ADDRESS.");
+          const rawDexes = getStringFlag(flags, "dexes");
+          const dexes = rawDexes === undefined ? undefined : rawDexes.split(",").map((dex) => dex.trim());
+          if (dexes?.some((dex) => !dex)) throw new UsageError("--dexes must list DEX names, for example main,xyz.");
+          const reports = await fetchAccountMargin(publicClient, address.trim(), dexes);
+          data = reports;
+          rows = accountMarginRows(reports);
+        }
+        const columns = rows.length ? Object.keys(rows[0]) : [];
+        const table = heading + renderTable(
+          columns,
+          rows.map((row) => columns.map((column) => {
+            const value = row[column];
+            if (value === null || value === undefined) return "-";
+            return typeof value === "number" ? String(Number(value.toFixed(6))) : String(value);
+          })),
+        );
+        const output = asJson ? JSON.stringify(data, null, 2) : asCsv ? marginToCsv(rows) : table;
+        const destination = getStringFlag(flags, "output");
+        if (destination) await writeFile(destination, output + "\n");
+        else console.log(output);
+      } catch (error) {
+        if (error instanceof MarginInputError) throw new UsageError(error.message);
+        throw error;
+      }
+      return;
+    }
+
+
     case "portfolio": {
       const asCsv = flags.get("csv") === true;
       if (asCsv && asJson) throw new UsageError("Use either --json or --csv, not both.");

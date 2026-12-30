@@ -28,7 +28,7 @@ export function hip3DexOf(coin: string): string | undefined {
 }
 
 /** Names of the builder-deployed HIP-3 perpetual DEXs (`getPerpDexs()` lists the default DEX as null). */
-export async function listHip3Dexs(client: RestClient): Promise<string[]> {
+export async function listHip3Dexs(client: Pick<RestClient, "getPerpDexs">): Promise<string[]> {
   const dexs = await client.getPerpDexs();
   return dexs.flatMap((d) => (d && d.name ? [d.name] : []));
 }

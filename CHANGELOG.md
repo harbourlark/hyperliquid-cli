@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added the read-only `margin` and `margin-account` commands and `fetchMarginReport()` and `fetchAccountMargin()` library helpers for margin tiers, initial and maintenance margin, and account margin across native and HIP-3 perpetuals, with JSON and CSV exports.
+
 - Added the read-only `ledger` command and `fetchLedger()` library helper for paginated deposits, withdrawals and transfers across wallets and subaccounts, with filters, exact per-token summaries, consolidated internal transfers and JSON or CSV exports.
 
 - Added the read-only `watch` command and `watchMarkets()` library helper for live WebSocket prices, order book imbalance, trade volume, price and large-trade alerts, and JSON Lines recording.
