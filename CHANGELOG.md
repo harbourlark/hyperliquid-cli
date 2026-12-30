@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added the read-only `watch` command and `watchMarkets()` library helper for live WebSocket prices, order book imbalance, trade volume, price and large-trade alerts, and JSON Lines recording.
+
 - Added the read-only `portfolio` command and library helpers for spot, native and HIP-3 perpetual, vault, staking and subaccount balances, with account-mode-aware totals, CSV and JSON exports and snapshot comparison.
 
 - Added `candles` and `funding-history` commands and library helpers to download Hyperliquid historical data with automatic pagination and CSV or JSON export, plus `examples/hyperliquid-history.ts`.

@@ -17,6 +17,7 @@ import {
   type FundingHistoryResult,
 } from "./history.js";
 import { createClient, requirePrivateKey, resolveReadAddress } from "./client.js";
+import { watchMarkets, WatchInputError, type WatchEvent, type WatchMarketSummary } from "./watch.js";
 import {
   executeCancel,
   executeCancelAll,
@@ -53,6 +54,9 @@ MARKET INTELLIGENCE COMMANDS (no key required, v0.2.0)
   imbalance <SYMBOL> [--depth 20] [--bands 0.1,0.5,1]
   funding [--side both|positive|negative] [--limit 20] [--min-volume 0] [--min-annualised 0]
   screener [--sort volume|oi|turnover|change|funding|premium] [--limit 20] [--min-volume 0] [--min-oi 0] [--min-change 0]
+
+LIVE STREAMING COMMAND (no key required)
+  watch [--symbols BTC,ETH,SOL] [--every 5] [--duration 0] [--depth 20] [--alert-percent 1] [--large-trade 100000] [--output FILE]
 
 HISTORICAL DATA COMMANDS (no key required)
   candles <SYMBOL> [--interval 1h] [--hours 24 | --start DATE] [--end DATE] [--json | --csv] [--output FILE]
@@ -110,6 +114,10 @@ const VALUE_FLAGS = new Set([
   "start",
   "end",
   "output",
+  "every",
+  "duration",
+  "alert-percent",
+  "large-trade",
 ]);
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -176,6 +184,7 @@ const BOOLEAN_FLAGS = new Set([
 ]);
 
 const COMMAND_FLAGS: Record<string, readonly string[]> = {
+  watch: ["symbols", "every", "duration", "depth", "alert-percent", "large-trade", "output"],
   imbalance: ["depth", "bands"],
   funding: ["side", "limit", "min-volume", "min-annualised"],
   screener: ["sort", "limit", "min-volume", "min-oi", "min-change"],
@@ -279,6 +288,21 @@ function fmtImbalance(value: number | null): string {
   return `${value >= 0 ? "+" : ""}${value.toFixed(3)}`;
 }
 
+function watchTable(markets: WatchMarketSummary[]): string {
+  return renderTable(
+    ["SYMBOL", "MID", "CHANGE", "SPREAD", "IMBALANCE", "TRADES", "STATUS"],
+    markets.map((m) => [
+      m.symbol,
+      m.lastMid === null ? "-" : formatPrice(m.lastMid),
+      fmtSignedPct(m.changePercent, 3),
+      m.spreadBps === null ? "-" : m.spreadBps.toFixed(2) + " bps",
+      fmtImbalance(m.imbalance),
+      String(m.trades),
+      m.stale ? "stale" : "live",
+    ]),
+  );
+}
+
 async function main(): Promise<void> {
   const { positionals, flags } = parseArgs(process.argv.slice(2));
   if (flags.get("version")) {
@@ -299,6 +323,61 @@ async function main(): Promise<void> {
   const defaultMaxNotional = Number(process.env.MAX_NOTIONAL_USD ?? "1000");
 
   validateNewCommandArgs(command, positionals, flags);
+
+  if (command === "watch") {
+    if (flags.has("live")) throw new UsageError('The "watch" command is read-only and does not support --live.');
+    const numeric = (key: string): number | undefined => {
+      const raw = getStringFlag(flags, key);
+      if (raw === undefined) return undefined;
+      if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(raw)) throw new UsageError("--" + key + " requires a non-negative number.");
+      return Number(raw);
+    };
+    const symbols = (getStringFlag(flags, "symbols") ?? "BTC,ETH,SOL").split(",").map((symbol) => symbol.trim());
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+    try {
+      const result = await watchMarkets({
+        symbols,
+        testnet,
+        duration: numeric("duration"),
+        every: numeric("every"),
+        depth: numeric("depth"),
+        alertPercent: numeric("alert-percent"),
+        largeTrade: numeric("large-trade"),
+        output: getStringFlag(flags, "output"),
+        signal: controller.signal,
+        onEvent: (event: WatchEvent) => {
+          if (asJson) {
+            console.log(JSON.stringify(event));
+          } else if (event.type === "snapshot") {
+            console.log(event.time + " (" + event.network + ")\n" + watchTable(event.markets) + "\n");
+          } else if (event.type === "price-alert") {
+            console.log(event.time + " Price alert: " + event.symbol + " moved " + fmtSignedPct(event.changePercent, 3) + " to " + formatPrice(event.mid));
+          } else if (event.type === "large-trade") {
+            console.log(event.time + " Large trade: " + event.symbol + " " + event.side + " " + formatNum(event.size, 6) + " at " + formatPrice(event.price) + " (value " + formatNum(event.value, 2) + ")");
+          } else {
+            console.error("WebSocket " + event.status + (event.detail ? ": " + event.detail : ""));
+          }
+        },
+      });
+      if (asJson) console.log(JSON.stringify({ type: "summary", ...result }));
+      else console.log("Watch finished\n" + watchTable(result.markets));
+      if (result.reason === "duration" && result.markets.every((market) => market.lastUpdate === null)) {
+        console.error("No market data received. Check the selected network and symbols.");
+        process.exitCode = 1;
+      }
+    } catch (error) {
+      if (error instanceof WatchInputError) throw new UsageError(error.message);
+      throw error;
+    } finally {
+      process.removeListener("SIGINT", stop);
+      process.removeListener("SIGTERM", stop);
+    }
+    return;
+  }
+
 
   const client = createClient({ testnet });
 

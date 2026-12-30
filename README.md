@@ -152,6 +152,7 @@ npm run smoke
 | `imbalance` | `<SYMBOL> [--depth 20] [--bands 0.1,0.5,1]` | No | Order book spread, micro-price, bid/ask depth, notional imbalance, and depth bands |
 | `funding` | `[--side both\|positive\|negative] [--limit 20] [--min-volume 0] [--min-annualised 0]` | No | Rank funding rate extremes with hourly, 8h, and annualised funding |
 | `screener` | `[--sort volume\|oi\|turnover\|change\|funding\|premium] [--limit 20] [--min-volume 0] [--min-oi 0] [--min-change 0]` | No | Screen perpetuals by volume, open interest, turnover, 24h change, funding, or premium |
+| `watch` | `[--symbols BTC,ETH,SOL] [--every 5] [--duration 0] [--depth 20] [--alert-percent 1] [--large-trade 100000] [--json] [--output FILE]` | No | Stream live prices, spreads, order book imbalance and trade volume, with optional price and large-trade alerts |
 | `candles` | `<SYMBOL> [--interval 1h] [--hours 24 \| --start DATE] [--end DATE] [--json \| --csv] [--output FILE]` | No | Download historical OHLCV candles for perpetual, spot or HIP-3 markets |
 | `funding-history` | `<SYMBOL> [--hours 168 \| --start DATE] [--end DATE] [--json \| --csv] [--output FILE]` | No | Download paginated historical funding rates for a perpetual market |
 | `account` | `[--address 0x...]` | No (address only) | Show margin summary and open positions for an address |
@@ -299,13 +300,27 @@ node dist/cli.js portfolio --address 0x... --dexes xyz --rest --json
 
 In the full CSV export, only rows with `included_in_total=true` contribute to the wallet total. Position and order rows are informational.
 
+### `watch`: live prices, order flow and alerts
+
+```sh
+hyperliquid-cli watch --symbols BTC,ETH,PURR/USDC --every 5 --duration 60
+hyperliquid-cli watch --symbols BTC --alert-percent 0.5 --large-trade 100000
+hyperliquid-cli watch --symbols BTC,ETH --json --output watch.jsonl
+```
+
+The read-only `watch` command streams perpetual, spot and HIP-3 markets over WebSocket. It prints a snapshot every five seconds by default and runs until Ctrl+C unless `--duration` sets a number of seconds. With `--json`, each event is one JSON line, ending with a `summary` event. `--output` records the same events to a new JSON Lines file and never overwrites an existing file.
+
+`--alert-percent` reports when the mid price moves by at least that percentage above or below the first mid price received. It alerts again only after the price returns within the range or crosses to the other side. `--large-trade` reports individual trades whose price multiplied by size reaches the given value. Trade totals exclude the initial historical trades sent when subscribing. A market is marked stale if it has received no update for 30 seconds or the connection is reconnecting. The SDK reconnects automatically.
+
+`--depth` controls how many order book levels are used for bid and ask values, from 1 to 20. Libraries can call `watchMarkets()` with a `signal` and an `onEvent` callback.
+
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | `0` | Success, help, or version output |
 | `1` | Runtime or network failure, or an error in a v0.1.0 command |
-| `2` | Invalid usage or input on `imbalance`, `funding`, `screener`, `candles`, `funding-history` or `portfolio` (unknown flag, missing value, out-of-range number, unsupported sort) |
+| `2` | Invalid usage or input on `imbalance`, `funding`, `screener`, `candles`, `funding-history`, `watch` or `portfolio` (unknown flag, missing value, out-of-range number, unsupported sort) |
 
 ## Order & leverage commands (dry-run by default)
 

@@ -74,3 +74,5 @@ export {
   type HistoryRange,
   type HistoryRangeInput,
 } from "./history.js";
+
+export * from "./watch.js";
