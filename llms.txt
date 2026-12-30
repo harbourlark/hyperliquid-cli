@@ -18,6 +18,9 @@ node dist/cli.js --help
 - `src/cli.ts`: CLI entry point and argument parsing
 - `src/commands.ts`: Market data, funding screener, account state, and dry-run order commands
 - `src/history.ts`: Historical candles and funding history with pagination and CSV export
+- `src/portfolio.ts`: Read-only wallet portfolio across spot, perpetuals, HIP-3, vaults, staking and subaccounts
+- `src/portfolio-output.ts`: Portfolio tables and comparison with saved snapshots
+- `src/portfolio-stream.ts`: Public WebSocket reader for all-DEX account snapshots
 - `src/client.ts`: `@siebly/hyperliquid-api` client setup
 - `src/analytics.ts`: Order book depth, imbalance, and screener calculations
 - `src/symbols.ts`: Hyperliquid perpetual, spot and HIP-3 symbol resolution and HIP-3 mid loading through `@siebly/hyperliquid-api`

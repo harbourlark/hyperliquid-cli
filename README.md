@@ -17,6 +17,7 @@ Inspect live mid prices, L2 order books, order book imbalance and depth, funding
 - **Offline unit tests**: a zero-network `node:test` suite (`npm test`) covers the pure analytics module and CLI argument validation, and runs in GitHub Actions CI on Node.js 20 and 22.
 - **Historical data exports**: `candles` and `funding-history` download Hyperliquid historical data with automatic pagination, as JSON or CSV.
 - **Read-only wallet inspection**: check `account`, `orders`, and `fills` for any Hyperliquid address (`--address 0x...`).
+- **Combined wallet portfolio**: `portfolio` values spot balances, native and HIP-3 perpetuals, vault deposits, HYPE staking and subaccounts, with CSV and JSON exports and snapshot comparison.
 - **Dry-run-first order lifecycle**: `limit`, `market`, `close`, `cancel`, `cancel-all`, and `leverage` resolve the Hyperliquid asset index, fetch live reference mids, enforce `--max-notional` (default `$1000`), and print the exact typed request payload unless `--live` is passed explicitly.
 - **Mainnet and testnet support**: pass `--testnet` (or set `HYPERLIQUID_TESTNET=true`) to target Hyperliquid testnet.
 - **Human tables or JSON output**: pass `--json` on any command for shell automation, CI checks, or piping into `jq`.
@@ -154,6 +155,7 @@ npm run smoke
 | `candles` | `<SYMBOL> [--interval 1h] [--hours 24 \| --start DATE] [--end DATE] [--json \| --csv] [--output FILE]` | No | Download historical OHLCV candles for perpetual, spot or HIP-3 markets |
 | `funding-history` | `<SYMBOL> [--hours 168 \| --start DATE] [--end DATE] [--json \| --csv] [--output FILE]` | No | Download paginated historical funding rates for a perpetual market |
 | `account` | `[--address 0x...]` | No (address only) | Show margin summary and open positions for an address |
+| `portfolio` | `[--address 0x...] [--subaccounts] [--orders] [--json \| --csv] [--output FILE]` | No (address only) | Read spot, perpetuals across all DEXs, vaults, staking and optional subaccounts |
 | `orders` | `[--address 0x...]` | No (address only) | List open resting orders for an address |
 | `fills` | `[--address 0x...] [--limit 20]` | No (address only) | List recent fills for an address |
 | `limit` | `<SYMBOL> <buy\|sell> <SIZE> <PRICE> [--tif GTC\|IOC] [--post-only] [--reduce-only] [--cloid 0x...] [--max-notional 1000] [--live]` | Only with `--live` | Preview or place a limit order |
@@ -270,13 +272,40 @@ node dist-examples/examples/hyperliquid-history.js historical-data
 
 More developer tools are listed on [siebly.io](https://siebly.io), and the full set of exchange SDKs is on [siebly.com](https://siebly.com).
 
+### `portfolio`: spot, perpetuals, HIP-3, vaults and staking
+
+`portfolio` is a read-only overview of a public Hyperliquid wallet. It estimates values in USDC using spot mark prices, converting tokens and HIP-3 collateral that trade against other quote assets. It covers HyperCore only, not HyperEVM.
+
+```bash
+node dist/cli.js portfolio --address 0x... --subaccounts --orders
+node dist/cli.js portfolio --address 0x... --csv --output portfolio.csv
+node dist/cli.js portfolio --address 0x... --subaccounts --json --output portfolio.json
+
+# Later, compare the current wallet with that saved snapshot
+node dist/cli.js portfolio --address 0x... --subaccounts --compare portfolio.json
+
+# Limit perpetual reads to selected HIP-3 DEXs plus the default DEX
+node dist/cli.js portfolio --address 0x... --dexes xyz --rest --json
+```
+
+- `--subaccounts` adds subaccounts and combines perpetual exposure across accounts.
+- `--orders` includes open orders on the default DEX (including spot orders) and HIP-3 DEXs.
+- `--dexes xyz,flx` limits perpetual and order reads to the default DEX and the named HIP-3 DEXs. Use `--dexes none` for only the default DEX.
+- The CLI reads all perpetual DEXs through one public WebSocket subscription from the [Hyperliquid SDK](https://docs.siebly.com/hyperliquid/). If that subscription fails on a network with at most 20 DEXs, it falls back to REST. `--rest` always uses separate REST requests, which can take considerably longer on testnet.
+- Standard accounts add perpetual equity to spot balances. Unified accounts and portfolio margin accounts count their shared spot balances once, while still listing perpetual positions. Negative spot balances are preserved.
+- If data or prices are missing, warnings go to stderr and JSON sets `complete` to `false`. Add `--testnet` to read testnet.
+- `--output` never overwrites an existing file and creates the new file with permissions restricted to its owner.
+- `--compare` requires the same address, network, subaccount setting and DEX selection. Changes include transfers and are not trading profit. With `--csv`, the output contains the changes instead of the current holdings.
+
+In the full CSV export, only rows with `included_in_total=true` contribute to the wallet total. Position and order rows are informational.
+
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | `0` | Success, help, or version output |
 | `1` | Runtime or network failure, or an error in a v0.1.0 command |
-| `2` | Invalid usage or input on `imbalance`, `funding`, `screener`, `candles`, or `funding-history` (unknown flag, missing value, out-of-range number, unsupported sort) |
+| `2` | Invalid usage or input on `imbalance`, `funding`, `screener`, `candles`, `funding-history` or `portfolio` (unknown flag, missing value, out-of-range number, unsupported sort) |
 
 ## Order & leverage commands (dry-run by default)
 

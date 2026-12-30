@@ -56,6 +56,9 @@ export {
   resolveSymbol,
 } from "./symbols.js";
 export { describeError, formatHyperliquidError } from "./errors.js";
+export * from "./portfolio.js";
+export * from "./portfolio-output.js";
+export * from "./portfolio-stream.js";
 
 export {
   fetchCandles,

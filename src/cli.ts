@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 import { describeError } from "./errors.js";
 import { RestClient, type OrderSide } from "@siebly/hyperliquid-api";
-import { lstat, writeFile } from "node:fs/promises";
+import { lstat, readFile, writeFile } from "node:fs/promises";
+import { fetchWalletPortfolio, normaliseWalletAddress, PortfolioInputError, walletPortfolioToCsv, type WalletPortfolio } from "./portfolio.js";
+import { createWalletSnapshotReader } from "./portfolio-stream.js";
+import { compareWalletPortfolios, formatWalletPortfolio, parseWalletPortfolio, walletComparisonToCsv, type WalletPortfolioComparison } from "./portfolio-output.js";
 import {
   HistoryInputError,
   fetchCandles,
@@ -57,6 +60,7 @@ HISTORICAL DATA COMMANDS (no key required)
 
 ACCOUNT COMMANDS (requires --address 0x... or HYPERLIQUID_ACCOUNT_ADDRESS)
   account [--address 0x...]
+  portfolio [--address 0x...] [--subaccounts] [--orders] [--dexes xyz,flx | --rest] [--compare FILE] [--json | --csv] [--output FILE]
   orders [--address 0x...]
   fills [--address 0x...] [--limit 20]
 
@@ -81,6 +85,8 @@ interface ParsedArgs {
 }
 
 const VALUE_FLAGS = new Set([
+  "dexes",
+  "compare",
   "symbols",
   "limit",
   "depth",
@@ -164,6 +170,9 @@ const BOOLEAN_FLAGS = new Set([
   "reduce-only",
   "isolated",
   "csv",
+  "subaccounts",
+  "orders",
+  "rest",
 ]);
 
 const COMMAND_FLAGS: Record<string, readonly string[]> = {
@@ -172,6 +181,7 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   screener: ["sort", "limit", "min-volume", "min-oi", "min-change"],
   candles: ["interval", "hours", "start", "end", "output"],
   "funding-history": ["hours", "start", "end", "output"],
+  portfolio: ["address", "dexes", "compare", "output"],
 };
 
 /** Exit code 2 marks invalid usage or input; exit code 1 marks runtime or network failures. */
@@ -235,8 +245,8 @@ function validateNewCommandArgs(
     }
     if (value === true) throw new UsageError(`--${key} requires a value.`);
   }
-  if (flags.has("csv") && command !== "candles" && command !== "funding-history") {
-    throw new UsageError('--csv is only supported by "candles" and "funding-history".');
+  if (flags.has("csv") && command !== "candles" && command !== "funding-history" && command !== "portfolio") {
+    throw new UsageError('--csv is only supported by "candles", "funding-history" and "portfolio".');
   }
   const maxPositionals = command === "imbalance" || command === "candles" || command === "funding-history" ? 2 : 1;
   if (positionals.length > maxPositionals) {
@@ -293,6 +303,113 @@ async function main(): Promise<void> {
   const client = createClient({ testnet });
 
   switch (command) {
+    case "portfolio": {
+      const asCsv = flags.get("csv") === true;
+      if (asCsv && asJson) throw new UsageError("Use either --json or --csv, not both.");
+      if (flags.has("live")) throw new UsageError('The "portfolio" command is read-only and does not support --live.');
+
+      const rawAddress =
+        getStringFlag(flags, "address") ??
+        process.env.HYPERLIQUID_ACCOUNT_ADDRESS ??
+        "";
+      let address: string;
+      let previous: WalletPortfolio | undefined;
+      try {
+        address = rawAddress.trim()
+          ? normaliseWalletAddress(rawAddress)
+          : normaliseWalletAddress(await resolveReadAddress(client));
+      } catch (err) {
+        throw new UsageError(describeError(err));
+      }
+
+      let dexes: string[] | undefined;
+      if (flags.has("dexes")) {
+        const raw = getStringFlag(flags, "dexes") ?? "";
+        dexes = raw.trim().toLowerCase() === "none" ? [] : raw.split(",").map((d) => d.trim());
+        if (dexes.some((d) => !d)) throw new UsageError("--dexes requires comma-separated HIP-3 DEX names, or none for only the default DEX.");
+      }
+
+      const comparePath = getStringFlag(flags, "compare");
+      if (comparePath !== undefined) {
+        if (!comparePath.trim()) throw new UsageError("--compare requires a JSON snapshot file.");
+        let saved: string;
+        try {
+          saved = await readFile(comparePath, "utf8");
+        } catch (err) {
+          throw new UsageError("Cannot read comparison file " + comparePath + ": " + describeError(err));
+        }
+        try {
+          previous = parseWalletPortfolio(saved);
+        } catch (err) {
+          if (err instanceof PortfolioInputError) throw new UsageError(err.message);
+          throw err;
+        }
+      }
+
+      const output = getStringFlag(flags, "output");
+      if (output !== undefined) {
+        if (!output.trim()) throw new UsageError("--output requires a file path.");
+        try {
+          await lstat(output);
+          throw new UsageError("Output file already exists: " + output + ". Choose another path or remove the existing file first.");
+        } catch (err) {
+          if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) throw err;
+        }
+      }
+
+      const network = testnet ? "testnet" : "mainnet";
+      const reader = flags.has("rest") ? null : createWalletSnapshotReader({ testnet });
+      let portfolio: WalletPortfolio;
+      let comparison: WalletPortfolioComparison | undefined;
+      try {
+        portfolio = await fetchWalletPortfolio(new RestClient({ testnet }), address, {
+          includeSubaccounts: flags.has("subaccounts"),
+          includeOrders: flags.has("orders"),
+          network,
+          ...(dexes !== undefined ? { dexes } : {}),
+          ...(reader ? { loadAllDexStates: reader.load } : {}),
+        });
+        if (previous) comparison = compareWalletPortfolios(previous, portfolio);
+      } catch (err) {
+        if (err instanceof PortfolioInputError) throw new UsageError(err.message);
+        throw err;
+      } finally {
+        reader?.close();
+      }
+
+      for (const warning of [...portfolio.warnings, ...(comparison?.warnings ?? [])]) {
+        console.error("Warning: " + warning);
+      }
+      if (portfolio.selectedDexes !== null) {
+        console.error(
+          "Perpetual DEXs included: " + ["default", ...portfolio.selectedDexes].join(", ") +
+          ". Spot, vault and staking balances include all assets.",
+        );
+      }
+
+      let content: string;
+      if (asCsv) {
+        content = comparison ? walletComparisonToCsv(comparison) : walletPortfolioToCsv(portfolio);
+      } else if (asJson) {
+        content = JSON.stringify(comparison ? { ...portfolio, comparison } : portfolio, null, 2) + "\n";
+      } else {
+        content = formatWalletPortfolio(portfolio, comparison, output !== undefined);
+      }
+      if (output !== undefined) {
+        try {
+          await writeFile(output, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
+        } catch (err) {
+          if (err instanceof Error && "code" in err && err.code === "EEXIST") {
+            throw new UsageError("Output file already exists: " + output + ". Choose another path or remove the existing file first.");
+          }
+          throw err;
+        }
+        console.error("Wrote portfolio to " + output);
+      } else {
+        process.stdout.write(content);
+      }
+      return;
+    }
     case "imbalance": {
       const symbol = positionals[1]?.trim();
       if (!symbol) throw new UsageError("Usage: hyperliquid-cli imbalance <SYMBOL> [--depth 20] [--bands 0.1,0.5,1]");

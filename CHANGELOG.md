@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added the read-only `portfolio` command and library helpers for spot, native and HIP-3 perpetual, vault, staking and subaccount balances, with account-mode-aware totals, CSV and JSON exports and snapshot comparison.
+
 - Added `candles` and `funding-history` commands and library helpers to download Hyperliquid historical data with automatic pagination and CSV or JSON export, plus `examples/hyperliquid-history.ts`.
 
 - Fixed `mids --symbols`: requested symbols are resolved through the SDK, so `KPEPE`, `HYPE/USDC` and `XYZ:TSLA` now match `kPEPE`, `@107` and `xyz:TSLA`. Previously `HYPE/USDC` was dropped and `xyz:TSLA` returned an empty table with exit code 0. A requested symbol with no mid now reports an error.
