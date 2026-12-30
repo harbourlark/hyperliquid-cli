@@ -45,6 +45,7 @@ import {
   validateMarginOptions,
 } from "./margin.js";
 import { accountMarginRows, marginReportRows, marginToCsv, type MarginCsvRow } from "./margin-output.js";
+import { fetchOrderHistory, fetchOrderStatus, orderHistoryToCsv, OrderHistoryInputError } from "./order-history.js";
 
 const VERSION = "0.2.0";
 
@@ -60,6 +61,8 @@ PUBLIC MARKET COMMANDS (no key required)
   markets [--sort volume|oi|funding] [--limit 20]
   margin <SYMBOL> [--notional 1000 | --size SIZE] [--leverage N] [--json | --csv] [--output FILE]
   margin-account [--address 0x...] [--dexes main,xyz] [--json | --csv] [--output FILE]
+  order-history [--address 0x...] [--symbols BTC,ETH] [--status open,filled,cancelled,rejected] [--side buy|sell] [--hours 24 | --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json | --csv] [--output FILE]
+  order-status <ORDER_ID|CLIENT_ORDER_ID> [--address 0x...] [--json | --csv] [--output FILE]
 
 MARKET INTELLIGENCE COMMANDS (no key required, v0.2.0)
   imbalance <SYMBOL> [--depth 20] [--bands 0.1,0.5,1]
@@ -101,6 +104,7 @@ interface ParsedArgs {
 }
 
 const VALUE_FLAGS = new Set([
+  "status",
   "notional",
   "leverage",
   "type",
@@ -190,6 +194,7 @@ function getNumberFlag(flags: Map<string, string | boolean>, key: string, fallba
 }
 
 const BOOLEAN_FLAGS = new Set([
+  "oldest-first",
   "help",
   "version",
   "json",
@@ -206,6 +211,8 @@ const BOOLEAN_FLAGS = new Set([
 ]);
 
 const COMMAND_FLAGS: Record<string, readonly string[]> = {
+  "order-history": ["address", "symbols", "status", "side", "hours", "start", "end", "limit", "oldest-first", "output"],
+  "order-status": ["address", "output"],
   margin: ["notional", "size", "leverage", "output"],
   "margin-account": ["address", "dexes", "output"],
   ledger: ["address", "hours", "start", "end", "type", "token", "direction", "counterparty", "min-amount", "group", "limit", "max-pages", "output"],
@@ -279,10 +286,10 @@ function validateNewCommandArgs(
     }
     if (value === true) throw new UsageError(`--${key} requires a value.`);
   }
-  if (flags.has("csv") && command !== "candles" && command !== "funding-history" && command !== "portfolio" && command !== "ledger" && command !== "margin" && command !== "margin-account") {
+  if (flags.has("csv") && command !== "order-history" && command !== "order-status" && command !== "candles" && command !== "funding-history" && command !== "portfolio" && command !== "ledger" && command !== "margin" && command !== "margin-account") {
       throw new UsageError('--csv is only supported by "candles", "funding-history", "portfolio", "ledger", "margin" and "margin-account".');
   }
-  const maxPositionals = command === "margin" || command === "imbalance" || command === "candles" || command === "funding-history" ? 2 : 1;
+  const maxPositionals = command === "order-status" || command === "margin" || command === "imbalance" || command === "candles" || command === "funding-history" ? 2 : 1;
   if (positionals.length > maxPositionals) {
     throw new UsageError(`Unexpected argument "${positionals[maxPositionals]}" for "${command}".`);
   }
@@ -407,6 +414,66 @@ async function main(): Promise<void> {
   const client = createClient({ testnet });
 
   switch (command) {
+    case "order-history":
+    case "order-status": {
+      try {
+        if (flags.has("live")) throw new UsageError('The "' + command + '" command is read-only and does not support --live.');
+        const asCsv = flags.has("csv");
+        if (asCsv && asJson) throw new UsageError("Use either --json or --csv, not both.");
+        const wallet = getStringFlag(flags, "address") ?? process.env.HYPERLIQUID_ACCOUNT_ADDRESS;
+        if (!wallet) throw new UsageError("Provide --address 0x... or HYPERLIQUID_ACCOUNT_ADDRESS.");
+        const publicClient = new RestClient({ testnet });
+        let data: unknown;
+        let tableRows: Record<string, string | number | boolean | null>[];
+        let csvText: string;
+        if (command === "order-status") {
+          const id = positionals[1];
+          if (!id) throw new UsageError("Usage: hyperliquid-cli order-status <ORDER_ID|CLIENT_ORDER_ID> --address 0x...");
+          const result = await fetchOrderStatus(publicClient, wallet, id);
+          data = result;
+          tableRows = [{ ...result.order }];
+          csvText = orderHistoryToCsv([result.order]);
+        } else {
+          const symbols = getStringFlag(flags, "symbols");
+          const statuses = getStringFlag(flags, "status");
+          const side = getStringFlag(flags, "side");
+          if (side !== undefined && side !== "buy" && side !== "sell") {
+            throw new UsageError("--side must be buy or sell.");
+          }
+          const hours = getStringFlag(flags, "hours");
+          const result = await fetchOrderHistory(publicClient, wallet, {
+            symbols: symbols === undefined ? undefined : symbols.split(",").map((v) => v.trim()),
+            statuses: statuses === undefined ? undefined : statuses.split(",").map((v) => v.trim()),
+            side,
+            hours: hours === undefined ? undefined : Number(hours),
+            start: getStringFlag(flags, "start"),
+            end: getStringFlag(flags, "end"),
+            limit: getIntFlag(flags, "limit", 50, 10000),
+            oldestFirst: flags.has("oldest-first"),
+          });
+          data = result;
+          tableRows = result.orders.map((order) => ({ ...order }));
+          csvText = orderHistoryToCsv(result.orders);
+          for (const warning of result.warnings) console.error("Warning: " + warning);
+        }
+        const columns = ["updatedAt", "orderId", "symbol", "side", "status", "orderType", "limitPrice", "originalSize", "remainingSize"];
+        const table = renderTable(
+          ["UPDATED", "ORDER ID", "SYMBOL", "SIDE", "STATUS", "TYPE", "LIMIT", "ORIGINAL SIZE", "REMAINING"],
+          tableRows.map((row) => columns.map((column) => String(row[column] ?? "-"))),
+        );
+        const output = asJson || (!asCsv && command === "order-status")
+          ? JSON.stringify(data, null, 2)
+          : asCsv ? csvText : table;
+        const destination = getStringFlag(flags, "output");
+        if (destination) await writeFile(destination, output + "\n", { flag: "wx", mode: 0o600 });
+        else console.log(output);
+      } catch (error) {
+        if (error instanceof OrderHistoryInputError) throw new UsageError(error.message);
+        throw error;
+      }
+      return;
+    }
+
     case "margin":
     case "margin-account": {
       try {

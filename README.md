@@ -160,6 +160,8 @@ npm run smoke
 | `portfolio` | `[--address 0x...] [--subaccounts] [--orders] [--json \| --csv] [--output FILE]` | No (address only) | Read spot, perpetuals across all DEXs, vaults, staking and optional subaccounts |
 | `ledger` | `[--address 0x...] [--subaccounts] [--consolidate] [--hours 720] [--group day] [--json] [--csv] [--output FILE]` | No (address only) | Read and export deposits, withdrawals, transfers and vault movements |
 | `orders` | `[--address 0x...]` | No (address only) | List open resting orders for an address |
+| `order-history` | `[--address 0x...] [--symbols BTC,ETH] [--status open,filled,cancelled,rejected] [--side buy\|sell] [--hours 24 \| --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json \| --csv] [--output FILE]` | No (address only) | Read, filter and export historical orders |
+| `order-status` | `<ORDER_ID\|CLIENT_ORDER_ID> [--address 0x...] [--json \| --csv] [--output FILE]` | No (address only) | Look up an order by exchange ID or client order ID |
 | `fills` | `[--address 0x...] [--limit 20]` | No (address only) | List recent fills for an address |
 | `limit` | `<SYMBOL> <buy\|sell> <SIZE> <PRICE> [--tif GTC\|IOC] [--post-only] [--reduce-only] [--cloid 0x...] [--max-notional 1000] [--live]` | Only with `--live` | Preview or place a limit order |
 | `market` | `<SYMBOL> <buy\|sell> <SIZE> [--slippage 0.01] [--reduce-only] [--cloid 0x...] [--max-notional 1000] [--live]` | Only with `--live` | Preview or place an IOC market order with slippage protection |
@@ -348,7 +350,17 @@ hyperliquid-cli margin-account --address 0xYOUR_PUBLIC_WALLET --dexes main,xyz -
 
 Both commands are read-only. `margin-account` reads every perpetual DEX unless you pass `--dexes`, and keeps each DEX's amounts in its own collateral token. The library exports `fetchMarginReport()` and `fetchAccountMargin()`. For details, see the [Hyperliquid positions API guide](https://docs.siebly.com/hyperliquid/guides/hyperliquid-positions-api.html).
 
-### Exit codes
+### `order-history` and `order-status`: historical orders
+
+```sh
+hyperliquid-cli order-history --address 0xYOUR_ADDRESS --symbols BTC,HYPE/USDC --status cancelled,rejected --hours 24
+hyperliquid-cli order-history --address 0xYOUR_ADDRESS --limit 2000 --oldest-first --csv --output orders.csv
+hyperliquid-cli order-status 645682049385 --address 0xYOUR_ADDRESS --json
+```
+
+These commands are read-only. `order-history` keeps the latest reported state of each order. Time filters apply to the time of that status update. `--status` also accepts exact Hyperliquid statuses, such as `badAloPxRejected`. JSON includes counts and per-symbol summaries for all matched orders, while `--limit` controls the exported order list. Hyperliquid returns only recent order history; the CLI warns when the response reaches 2,000 entries. `--output` creates a new file and fails if the file already exists.
+
+
 
 | Code | Meaning |
 | --- | --- |
