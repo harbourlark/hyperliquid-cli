@@ -17,6 +17,7 @@ import {
   type FundingHistoryResult,
 } from "./history.js";
 import { createClient, requirePrivateKey, resolveReadAddress } from "./client.js";
+import { fetchLedger, ledgerToCsv, LedgerInputError, parseLedgerRange, summariseLedger, type LedgerReport } from "./ledger.js";
 import { watchMarkets, WatchInputError, type WatchEvent, type WatchMarketSummary } from "./watch.js";
 import {
   executeCancel,
@@ -64,6 +65,7 @@ HISTORICAL DATA COMMANDS (no key required)
 
 ACCOUNT COMMANDS (requires --address 0x... or HYPERLIQUID_ACCOUNT_ADDRESS)
   account [--address 0x...]
+  ledger [--address 0xA,0xB] [--subaccounts [--consolidate]] [--hours 720 | --start DATE] [--end DATE] [--type deposit,withdraw] [--token USDC] [--direction in,out] [--counterparty 0x...] [--min-amount 10] [--group type|day|month|account|token] [--limit 30] [--max-pages 30] [--json | --csv] [--output FILE]
   portfolio [--address 0x...] [--subaccounts] [--orders] [--dexes xyz,flx | --rest] [--compare FILE] [--json | --csv] [--output FILE]
   orders [--address 0x...]
   fills [--address 0x...] [--limit 20]
@@ -89,6 +91,13 @@ interface ParsedArgs {
 }
 
 const VALUE_FLAGS = new Set([
+  "type",
+  "token",
+  "direction",
+  "counterparty",
+  "min-amount",
+  "group",
+  "max-pages",
   "dexes",
   "compare",
   "symbols",
@@ -181,9 +190,11 @@ const BOOLEAN_FLAGS = new Set([
   "subaccounts",
   "orders",
   "rest",
+  "consolidate",
 ]);
 
 const COMMAND_FLAGS: Record<string, readonly string[]> = {
+  ledger: ["address", "hours", "start", "end", "type", "token", "direction", "counterparty", "min-amount", "group", "limit", "max-pages", "output"],
   watch: ["symbols", "every", "duration", "depth", "alert-percent", "large-trade", "output"],
   imbalance: ["depth", "bands"],
   funding: ["side", "limit", "min-volume", "min-annualised"],
@@ -254,8 +265,8 @@ function validateNewCommandArgs(
     }
     if (value === true) throw new UsageError(`--${key} requires a value.`);
   }
-  if (flags.has("csv") && command !== "candles" && command !== "funding-history" && command !== "portfolio") {
-    throw new UsageError('--csv is only supported by "candles", "funding-history" and "portfolio".');
+  if (flags.has("csv") && command !== "candles" && command !== "funding-history" && command !== "portfolio" && command !== "ledger") {
+    throw new UsageError('--csv is only supported by "candles", "funding-history", "portfolio" and "ledger".');
   }
   const maxPositionals = command === "imbalance" || command === "candles" || command === "funding-history" ? 2 : 1;
   if (positionals.length > maxPositionals) {
@@ -636,6 +647,118 @@ async function main(): Promise<void> {
         ]);
       }
       console.log(renderTable(["BID SIZE", "BID PX", "ASK PX", "ASK SIZE"], rows));
+      return;
+    }
+
+    case "ledger": {
+      if (live) throw new UsageError('The "ledger" command is read-only and does not support --live.');
+      const asCsv = flags.get("csv") === true;
+      if (asCsv && asJson) throw new UsageError("Use either --json or --csv, not both.");
+      const groupNames = ["type", "day", "month", "account", "token"] as const;
+      const group = getStringFlag(flags, "group");
+      if (group !== undefined && !(groupNames as readonly string[]).includes(group)) {
+        throw new UsageError("--group must be type, day, month, account or token.");
+      }
+      const list = (key: string): string[] | undefined => {
+        const raw = getStringFlag(flags, key);
+        if (raw === undefined) return undefined;
+        const items = raw.split(",").map((v) => v.trim());
+        if (items.some((v) => !v)) throw new UsageError("--" + key + " must contain non-empty comma-separated values.");
+        return items;
+      };
+      if (flags.has("consolidate") && !flags.has("subaccounts")) {
+        const addresses = list("address");
+        if (!addresses || addresses.length < 2) {
+          throw new UsageError("--consolidate requires --subaccounts or several addresses in --address.");
+        }
+      }
+      const output = getStringFlag(flags, "output");
+      if (output !== undefined) {
+        if (!output.trim()) throw new UsageError("--output requires a file path.");
+        try {
+          await lstat(output);
+          throw new UsageError("Output file already exists: " + output + ". Choose another path or remove the existing file first.");
+        } catch (err) {
+          if (!(err instanceof Error && "code" in err && err.code === "EEXIST")) {
+            if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) throw err;
+          }
+        }
+      }
+      const publicClient = new RestClient({ testnet });
+      let report: LedgerReport;
+      try {
+        const range = parseLedgerRange(
+          flags.has("hours") ? getIntFlag(flags, "hours", 720, 87600) : undefined,
+          getStringFlag(flags, "start"),
+          getStringFlag(flags, "end"),
+        );
+        let addresses = list("address");
+        if (!addresses) {
+          const configured = process.env.HYPERLIQUID_ACCOUNT_ADDRESS?.trim();
+          if (!configured) throw new UsageError("Provide --address 0x... or set HYPERLIQUID_ACCOUNT_ADDRESS.");
+          addresses = [configured];
+        }
+        report = await fetchLedger(publicClient, {
+          addresses,
+          ...range,
+          includeSubaccounts: flags.has("subaccounts"),
+          consolidate: flags.has("consolidate"),
+          types: list("type"),
+          tokens: list("token"),
+          directions: list("direction"),
+          counterparty: getStringFlag(flags, "counterparty"),
+          minAmount: getStringFlag(flags, "min-amount"),
+          maxPages: getIntFlag(flags, "max-pages", 30, 1000),
+        });
+      } catch (err) {
+        if (err instanceof LedgerInputError) throw new UsageError(err.message);
+        throw err;
+      }
+      for (const warning of report.warnings) console.error("Warning: " + warning);
+      if (!report.complete) process.exitCode = 1;
+
+      const grouped = group !== undefined
+        ? summariseLedger(report.entries, group as (typeof groupNames)[number])
+        : undefined;
+      let content: string;
+      if (asCsv) {
+        content = ledgerToCsv(grouped ? { ...report, summary: grouped } : report, grouped !== undefined);
+      } else if (asJson) {
+        content = JSON.stringify(grouped ? { ...report, summary: grouped } : report, null, 2) + "\n";
+      } else if (grouped) {
+        content = renderTable(
+          ["GROUP", "TOKEN", "COUNT", "IN", "OUT", "NET", "INTERNAL", "OTHER"],
+          grouped.map((r) => [r.group, r.token, String(r.count), r.incoming, r.outgoing, r.net, r.internal, r.other]),
+        ) + "\n";
+      } else {
+        const limit = getIntFlag(flags, "limit", 30, 100_000);
+        const shown = output !== undefined && !flags.has("limit") ? report.entries : report.entries.slice(-limit);
+        if (shown.length < report.count) {
+          console.error("Showing the latest " + shown.length + " of " + report.count + " ledger entries. Use --json, --csv, --limit or --output for more.");
+        }
+        content =
+          "Hyperliquid ledger: " + report.count + " entries across " + report.accounts.length + " account(s)\n" +
+          renderTable(
+            ["TIME (UTC)", "TYPE", "DIRECTION", "AMOUNT", "TOKEN", "FROM", "TO", "HASH"],
+            shown.map((r) => [r.time, r.type, r.direction, r.amount ?? "-", r.token ?? "-", r.from ?? "-", r.to ?? "-", r.hash]),
+          ) + "\n" +
+          renderTable(
+            ["TOKEN", "IN", "OUT", "NET", "INTERNAL", "OTHER"],
+            report.summary.map((r) => [r.token, r.incoming, r.outgoing, r.net, r.internal, r.other]),
+          ) + "\n";
+      }
+      if (output !== undefined) {
+        try {
+          await writeFile(output, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
+        } catch (err) {
+          if (err instanceof Error && "code" in err && err.code === "EEXIST") {
+            throw new UsageError("Output file already exists: " + output + ". Choose another path or remove the existing file first.");
+          }
+          throw err;
+        }
+      } else {
+        process.stdout.write(content);
+      }
       return;
     }
 

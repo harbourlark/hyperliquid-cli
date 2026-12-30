@@ -76,3 +76,19 @@ export {
 } from "./history.js";
 
 export * from "./watch.js";
+
+export {
+  fetchLedger,
+  consolidateLedger,
+  summariseLedger,
+  ledgerToCsv,
+  normalize as normaliseLedgerEntry,
+  parseLedgerRange,
+  LedgerInputError,
+  type LedgerDirection,
+  type LedgerRow,
+  type LedgerOptions,
+  type LedgerReport,
+  type LedgerClient,
+  type SummaryRow as LedgerSummaryRow,
+} from "./ledger.js";

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added the read-only `ledger` command and `fetchLedger()` library helper for paginated deposits, withdrawals and transfers across wallets and subaccounts, with filters, exact per-token summaries, consolidated internal transfers and JSON or CSV exports.
+
 - Added the read-only `watch` command and `watchMarkets()` library helper for live WebSocket prices, order book imbalance, trade volume, price and large-trade alerts, and JSON Lines recording.
 
 - Added the read-only `portfolio` command and library helpers for spot, native and HIP-3 perpetual, vault, staking and subaccount balances, with account-mode-aware totals, CSV and JSON exports and snapshot comparison.

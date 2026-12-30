@@ -52,3 +52,7 @@ Public market data requires no API keys. Whenever authenticated exchange API key
 - Siebly Docs: https://docs.siebly.com/
 - Siebly Docs llms.txt: https://docs.siebly.com/llms.txt
 - Siebly Website: https://siebly.io and https://siebly.com
+
+## Account ledger
+
+- `node dist/cli.js ledger --address 0x... --subaccounts --consolidate --json` reads deposits, withdrawals and transfers. Use `--group day` for daily totals. Library: `fetchLedger()`.

@@ -16,6 +16,7 @@ Inspect live mid prices, L2 order books, order book imbalance and depth, funding
 - **Strict input validation and exit codes**: invalid flags or values on the v0.2.0 commands exit with code `2`, runtime and network failures exit with code `1`, and success exits with `0`.
 - **Offline unit tests**: a zero-network `node:test` suite (`npm test`) covers the pure analytics module and CLI argument validation, and runs in GitHub Actions CI on Node.js 20 and 22.
 - **Historical data exports**: `candles` and `funding-history` download Hyperliquid historical data with automatic pagination, as JSON or CSV.
+- **Account ledger**: `ledger` exports and summarises deposits, withdrawals and transfers across wallets and subaccounts, with optional consolidation of transfers between them.
 - **Read-only wallet inspection**: check `account`, `orders`, and `fills` for any Hyperliquid address (`--address 0x...`).
 - **Combined wallet portfolio**: `portfolio` values spot balances, native and HIP-3 perpetuals, vault deposits, HYPE staking and subaccounts, with CSV and JSON exports and snapshot comparison.
 - **Dry-run-first order lifecycle**: `limit`, `market`, `close`, `cancel`, `cancel-all`, and `leverage` resolve the Hyperliquid asset index, fetch live reference mids, enforce `--max-notional` (default `$1000`), and print the exact typed request payload unless `--live` is passed explicitly.
@@ -157,6 +158,7 @@ npm run smoke
 | `funding-history` | `<SYMBOL> [--hours 168 \| --start DATE] [--end DATE] [--json \| --csv] [--output FILE]` | No | Download paginated historical funding rates for a perpetual market |
 | `account` | `[--address 0x...]` | No (address only) | Show margin summary and open positions for an address |
 | `portfolio` | `[--address 0x...] [--subaccounts] [--orders] [--json \| --csv] [--output FILE]` | No (address only) | Read spot, perpetuals across all DEXs, vaults, staking and optional subaccounts |
+| `ledger` | `[--address 0x...] [--subaccounts] [--consolidate] [--hours 720] [--group day] [--json] [--csv] [--output FILE]` | No (address only) | Read and export deposits, withdrawals, transfers and vault movements |
 | `orders` | `[--address 0x...]` | No (address only) | List open resting orders for an address |
 | `fills` | `[--address 0x...] [--limit 20]` | No (address only) | List recent fills for an address |
 | `limit` | `<SYMBOL> <buy\|sell> <SIZE> <PRICE> [--tif GTC\|IOC] [--post-only] [--reduce-only] [--cloid 0x...] [--max-notional 1000] [--live]` | Only with `--live` | Preview or place a limit order |
@@ -300,6 +302,24 @@ node dist/cli.js portfolio --address 0x... --dexes xyz --rest --json
 
 In the full CSV export, only rows with `included_in_total=true` contribute to the wallet total. Position and order rows are informational.
 
+### `ledger`: deposits, withdrawals and transfers
+
+`ledger` downloads Hyperliquid deposits, withdrawals, transfers and vault movements through the [Hyperliquid SDK](https://docs.siebly.com/hyperliquid/). It needs only public addresses and defaults to the last 30 days.
+
+```bash
+node dist/cli.js ledger --address 0x... --type deposit,withdraw --csv --output deposits.csv
+node dist/cli.js ledger --address 0x... --start 2026-12-01 --end 2026-12-15 --token USDC --group day
+node dist/cli.js ledger --address 0xA...,0xB... --subaccounts --consolidate --json
+```
+
+- Filter with `--type`, `--token`, `--direction` (`in`, `out`, `internal` or `other`), `--counterparty` and `--min-amount`. Use commas to select several types, tokens or directions.
+- `--subaccounts` includes the subaccounts of each address. Add `--consolidate` to show a transfer between selected accounts once, as an internal movement.
+- `--group` groups exact decimal totals by `type`, UTC `day` or `month`, `account` or `token`.
+- The command fetches up to 30 pages per account by default. Change this with `--max-pages`. If the result is incomplete, it still writes the collected data, sets `complete` to `false` in JSON and exits with code 1.
+- `--output` never overwrites an existing file.
+
+Libraries can call `fetchLedger(client, options)` with the same options.
+
 ### `watch`: live prices, order flow and alerts
 
 ```sh
@@ -320,7 +340,7 @@ The read-only `watch` command streams perpetual, spot and HIP-3 markets over Web
 | --- | --- |
 | `0` | Success, help, or version output |
 | `1` | Runtime or network failure, or an error in a v0.1.0 command |
-| `2` | Invalid usage or input on `imbalance`, `funding`, `screener`, `candles`, `funding-history`, `watch` or `portfolio` (unknown flag, missing value, out-of-range number, unsupported sort) |
+| `2` | Invalid usage or input on `imbalance`, `funding`, `screener`, `candles`, `funding-history`, `watch`, `portfolio` or `ledger` (unknown flag, missing value, out-of-range number, unsupported sort) |
 
 ## Order & leverage commands (dry-run by default)
 
