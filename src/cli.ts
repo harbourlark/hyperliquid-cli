@@ -45,6 +45,7 @@ import {
   validateMarginOptions,
 } from "./margin.js";
 import { accountMarginRows, marginReportRows, marginToCsv, type MarginCsvRow } from "./margin-output.js";
+import { fetchTwapHistory, fetchTwapFills, twapToCsv, TwapInputError } from "./twap.js";
 import { fetchOrderHistory, fetchOrderStatus, orderHistoryToCsv, OrderHistoryInputError } from "./order-history.js";
 
 const VERSION = "0.2.0";
@@ -62,6 +63,8 @@ PUBLIC MARKET COMMANDS (no key required)
   margin <SYMBOL> [--notional 1000 | --size SIZE] [--leverage N] [--json | --csv] [--output FILE]
   margin-account [--address 0x...] [--dexes main,xyz] [--json | --csv] [--output FILE]
   order-history [--address 0x...] [--symbols BTC,ETH] [--status open,filled,cancelled,rejected] [--side buy|sell] [--hours 24 | --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json | --csv] [--output FILE]
+  twap-history [--address 0x...] [--symbols BTC,ETH] [--status active,finished,stopped,terminated,error] [--side buy|sell] [--twap-id 123] [--hours 24 | --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json | --csv] [--output FILE]
+  twap-fills [--address 0x...] [--symbols BTC,ETH] [--side buy|sell] [--twap-id 123] [--hours 168 | --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json | --csv] [--output FILE]
   order-status <ORDER_ID|CLIENT_ORDER_ID> [--address 0x...] [--json | --csv] [--output FILE]
 
 MARKET INTELLIGENCE COMMANDS (no key required, v0.2.0)
@@ -104,6 +107,7 @@ interface ParsedArgs {
 }
 
 const VALUE_FLAGS = new Set([
+  "twap-id",
   "status",
   "notional",
   "leverage",
@@ -211,6 +215,8 @@ const BOOLEAN_FLAGS = new Set([
 ]);
 
 const COMMAND_FLAGS: Record<string, readonly string[]> = {
+  "twap-history": ["address", "symbols", "status", "side", "twap-id", "hours", "start", "end", "limit", "oldest-first", "output"],
+  "twap-fills": ["address", "symbols", "side", "twap-id", "hours", "start", "end", "limit", "oldest-first", "output"],
   "order-history": ["address", "symbols", "status", "side", "hours", "start", "end", "limit", "oldest-first", "output"],
   "order-status": ["address", "output"],
   margin: ["notional", "size", "leverage", "output"],
@@ -286,8 +292,8 @@ function validateNewCommandArgs(
     }
     if (value === true) throw new UsageError(`--${key} requires a value.`);
   }
-  if (flags.has("csv") && command !== "order-history" && command !== "order-status" && command !== "candles" && command !== "funding-history" && command !== "portfolio" && command !== "ledger" && command !== "margin" && command !== "margin-account") {
-      throw new UsageError('--csv is only supported by "candles", "funding-history", "portfolio", "ledger", "margin" and "margin-account".');
+  if (flags.has("csv") && command !== "twap-history" && command !== "twap-fills" && command !== "order-history" && command !== "order-status" && command !== "candles" && command !== "funding-history" && command !== "portfolio" && command !== "ledger" && command !== "margin" && command !== "margin-account") {
+      throw new UsageError('--csv is only supported by "candles", "funding-history", "portfolio", "ledger", "margin", "margin-account", "order-history", "order-status", "twap-history" and "twap-fills".');
   }
   const maxPositionals = command === "order-status" || command === "margin" || command === "imbalance" || command === "candles" || command === "funding-history" ? 2 : 1;
   if (positionals.length > maxPositionals) {
@@ -474,6 +480,65 @@ async function main(): Promise<void> {
       return;
     }
 
+    case "twap-history":
+    case "twap-fills": {
+      try {
+        if (flags.has("live")) throw new UsageError('"' + command + '" is read-only and does not support --live.');
+        const asCsv = flags.has("csv");
+        if (asCsv && asJson) throw new UsageError("Use either --json or --csv, not both.");
+        const wallet = getStringFlag(flags, "address") ?? process.env.HYPERLIQUID_ACCOUNT_ADDRESS;
+        if (!wallet) throw new UsageError("Provide --address 0x... or HYPERLIQUID_ACCOUNT_ADDRESS.");
+        const symbols = getStringFlag(flags, "symbols");
+        const statuses = getStringFlag(flags, "status");
+        const side = getStringFlag(flags, "side");
+        if (side !== undefined && side !== "buy" && side !== "sell") throw new UsageError("--side must be buy or sell.");
+        const hours = getStringFlag(flags, "hours");
+        if (hours !== undefined && !hours.trim()) throw new UsageError("--hours must be greater than 0.");
+        const id = getStringFlag(flags, "twap-id");
+        if (id !== undefined && (!/^\d+$/.test(id) || !Number.isSafeInteger(Number(id)))) {
+          throw new UsageError("--twap-id must be a non-negative integer.");
+        }
+        const options: import("./twap.js").TwapOptions = {
+          symbols: symbols === undefined ? undefined : symbols.split(",").map((v) => v.trim()),
+          statuses: statuses === undefined ? undefined : statuses.split(",").map((v) => v.trim()),
+          side,
+          twapId: id === undefined ? undefined : Number(id),
+          hours: hours === undefined ? undefined : Number(hours),
+          start: getStringFlag(flags, "start"),
+          end: getStringFlag(flags, "end"),
+          limit: getIntFlag(flags, "limit", 50, 10000),
+          oldestFirst: flags.has("oldest-first"),
+        };
+        const publicClient = new RestClient({ testnet });
+        let data: unknown;
+        let rows: Record<string, string | number | boolean | null>[];
+        let csv: string;
+        let columns: [string, string][];
+        if (command === "twap-history") {
+          const result = await fetchTwapHistory(publicClient, wallet, options);
+          for (const warning of result.warnings) console.error("Warning: " + warning);
+          data = result;
+          rows = result.orders.map((r) => ({ ...r }));
+          csv = twapToCsv(result.orders);
+          columns = [["startedAt", "STARTED"], ["twapId", "TWAP ID"], ["symbol", "SYMBOL"], ["side", "SIDE"], ["status", "STATUS"], ["size", "SIZE"], ["executedSize", "EXECUTED"], ["completedPercent", "COMPLETED %"], ["averagePrice", "AVERAGE PRICE"]];
+        } else {
+          const result = await fetchTwapFills(publicClient, wallet, options);
+          data = result;
+          rows = result.fills.map((r) => ({ ...r }));
+          csv = twapToCsv(result.fills);
+          columns = [["time", "TIME"], ["twapId", "TWAP ID"], ["symbol", "SYMBOL"], ["side", "SIDE"], ["price", "PRICE"], ["size", "SIZE"], ["value", "VALUE"]];
+        }
+        const output = asJson ? JSON.stringify(data, null, 2) : asCsv ? csv :
+          renderTable(columns.map((c) => c[1]), rows.map((r) => columns.map(([c]) => String(r[c] ?? "-"))));
+        const destination = getStringFlag(flags, "output");
+        if (destination) await writeFile(destination, output + "\n", { flag: "wx", mode: 0o600 });
+        else console.log(output);
+      } catch (error) {
+        if (error instanceof TwapInputError) throw new UsageError(error.message);
+        throw error;
+      }
+      return;
+    }
     case "margin":
     case "margin-account": {
       try {

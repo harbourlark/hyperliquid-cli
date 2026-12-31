@@ -96,3 +96,4 @@ export {
 export * from "./margin.js";
 export * from "./margin-output.js";
 export * from "./order-history.js";
+export * from "./twap.js";

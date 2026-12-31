@@ -162,6 +162,8 @@ npm run smoke
 | `orders` | `[--address 0x...]` | No (address only) | List open resting orders for an address |
 | `order-history` | `[--address 0x...] [--symbols BTC,ETH] [--status open,filled,cancelled,rejected] [--side buy\|sell] [--hours 24 \| --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json \| --csv] [--output FILE]` | No (address only) | Read, filter and export historical orders |
 | `order-status` | `<ORDER_ID\|CLIENT_ORDER_ID> [--address 0x...] [--json \| --csv] [--output FILE]` | No (address only) | Look up an order by exchange ID or client order ID |
+| `twap-history` | `[--address 0x...] [--symbols BTC,ETH] [--status active] [--side buy\|sell] [--twap-id 123] [--hours 24 \| --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json \| --csv] [--output FILE]` | No (address only) | Read and export TWAP orders and execution progress |
+| `twap-fills` | `[--address 0x...] [--symbols BTC,ETH] [--side buy\|sell] [--twap-id 123] [--hours 168 \| --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json \| --csv] [--output FILE]` | No (address only) | Read and export paginated TWAP execution fills |
 | `fills` | `[--address 0x...] [--limit 20]` | No (address only) | List recent fills for an address |
 | `limit` | `<SYMBOL> <buy\|sell> <SIZE> <PRICE> [--tif GTC\|IOC] [--post-only] [--reduce-only] [--cloid 0x...] [--max-notional 1000] [--live]` | Only with `--live` | Preview or place a limit order |
 | `market` | `<SYMBOL> <buy\|sell> <SIZE> [--slippage 0.01] [--reduce-only] [--cloid 0x...] [--max-notional 1000] [--live]` | Only with `--live` | Preview or place an IOC market order with slippage protection |
@@ -367,6 +369,18 @@ These commands are read-only. `order-history` keeps the latest reported state of
 | `0` | Success, help, or version output |
 | `1` | Runtime or network failure, or an error in a v0.1.0 command |
 | `2` | Invalid usage or input on `imbalance`, `funding`, `screener`, `candles`, `funding-history`, `watch`, `portfolio` or `ledger` (unknown flag, missing value, out-of-range number, unsupported sort) |
+
+### `twap-history` and `twap-fills`: TWAP orders and executions
+
+```sh
+hyperliquid-cli twap-history --address 0xYOUR_ADDRESS --status active
+hyperliquid-cli twap-history --address 0xYOUR_ADDRESS --symbols BTC,HYPE/USDC --csv --output twaps.csv
+hyperliquid-cli twap-fills --address 0xYOUR_ADDRESS --twap-id 123 --hours 168 --json
+```
+
+Both commands are read-only and need only a public address. `twap-history` keeps the latest state of each TWAP order and shows execution progress and average price. For active orders, it also reads slice fills to update execution progress. Its time filters apply to the time the TWAP was created. `--status active` selects orders that are activated or waiting for a trigger.
+
+`twap-fills` downloads individual executions and follows further pages automatically. It defaults to the last seven days. JSON output includes per-symbol and per-side summaries of all matched records, before `--limit` is applied. The library exports `fetchTwapHistory()`, `fetchTwapFills()` and `twapToCsv()`. For more examples, see the [Hyperliquid TWAP API guide](https://docs.siebly.com/hyperliquid/guides/hyperliquid-twap-api.html).
 
 ## Order & leverage commands (dry-run by default)
 
