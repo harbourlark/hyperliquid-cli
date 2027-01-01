@@ -164,6 +164,7 @@ npm run smoke
 | `order-status` | `<ORDER_ID\|CLIENT_ORDER_ID> [--address 0x...] [--json \| --csv] [--output FILE]` | No (address only) | Look up an order by exchange ID or client order ID |
 | `twap-history` | `[--address 0x...] [--symbols BTC,ETH] [--status active] [--side buy\|sell] [--twap-id 123] [--hours 24 \| --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json \| --csv] [--output FILE]` | No (address only) | Read and export TWAP orders and execution progress |
 | `twap-fills` | `[--address 0x...] [--symbols BTC,ETH] [--side buy\|sell] [--twap-id 123] [--hours 168 \| --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json \| --csv] [--output FILE]` | No (address only) | Read and export paginated TWAP execution fills |
+| `discover` | `[--category stocks,commodities] [--search TEXT] [--dexes main,xyz] [--sort volume\|oi\|change\|funding\|symbol] [--min-volume 0] [--limit 50] [--summary] [--json \| --csv] [--output FILE]` | No | Discover perpetual markets by asset category, company name or keyword |
 | `fills` | `[--address 0x...] [--limit 20]` | No (address only) | List recent fills for an address |
 | `limit` | `<SYMBOL> <buy\|sell> <SIZE> <PRICE> [--tif GTC\|IOC] [--post-only] [--reduce-only] [--cloid 0x...] [--max-notional 1000] [--live]` | Only with `--live` | Preview or place a limit order |
 | `market` | `<SYMBOL> <buy\|sell> <SIZE> [--slippage 0.01] [--reduce-only] [--cloid 0x...] [--max-notional 1000] [--live]` | Only with `--live` | Preview or place an IOC market order with slippage protection |
@@ -381,6 +382,20 @@ hyperliquid-cli twap-fills --address 0xYOUR_ADDRESS --twap-id 123 --hours 168 --
 Both commands are read-only and need only a public address. `twap-history` keeps the latest state of each TWAP order and shows execution progress and average price. For active orders, it also reads slice fills to update execution progress. Its time filters apply to the time the TWAP was created. `--status active` selects orders that are activated or waiting for a trigger.
 
 `twap-fills` downloads individual executions and follows further pages automatically. It defaults to the last seven days. JSON output includes per-symbol and per-side summaries of all matched records, before `--limit` is applied. The library exports `fetchTwapHistory()`, `fetchTwapFills()` and `twapToCsv()`. For more examples, see the [Hyperliquid TWAP API guide](https://docs.siebly.com/hyperliquid/guides/hyperliquid-twap-api.html).
+
+### `discover`: find markets by category or name
+
+```sh
+hyperliquid-cli discover --summary
+hyperliquid-cli discover --category commodities,indices --limit 20
+hyperliquid-cli discover --search apple
+hyperliquid-cli discover --dexes main,xyz --sort oi --json
+hyperliquid-cli discover --category preipo --csv --output preipo.csv
+```
+
+`discover` reads active perpetual markets from the main DEX and every HIP-3 DEX without credentials. It groups them by the categories reported by Hyperliquid, such as crypto, stocks, commodities, indices, FX and pre-IPO companies. Search matches the symbol, display name, category and keywords. The default DEX is classified as crypto when Hyperliquid provides no category; HIP-3 markets without a category appear as `uncategorised`.
+
+Use `--summary` for market counts, 24-hour volume, open interest and advancing and declining markets in each category. Summaries include every matching market before `--limit` is applied. Funding sorting uses the absolute hourly funding rate. If some DEXs cannot be read, the command prints the available results and exits with code 2. The library exports `fetchMarketDiscovery()` and `discoveryToCsv()`. See the [Hyperliquid HIP-3 API guide](https://docs.siebly.com/hyperliquid/guides/hyperliquid-hip3-api.html).
 
 ## Order & leverage commands (dry-run by default)
 

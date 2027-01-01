@@ -48,6 +48,8 @@ import { accountMarginRows, marginReportRows, marginToCsv, type MarginCsvRow } f
 import { fetchTwapHistory, fetchTwapFills, twapToCsv, TwapInputError } from "./twap.js";
 import { fetchOrderHistory, fetchOrderStatus, orderHistoryToCsv, OrderHistoryInputError } from "./order-history.js";
 
+import { fetchMarketDiscovery, discoveryToCsv, isDiscoverSort, DiscoverInputError } from "./discover.js";
+
 const VERSION = "0.2.0";
 
 const HELP = `hyperliquid-cli v${VERSION}
@@ -65,6 +67,7 @@ PUBLIC MARKET COMMANDS (no key required)
   order-history [--address 0x...] [--symbols BTC,ETH] [--status open,filled,cancelled,rejected] [--side buy|sell] [--hours 24 | --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json | --csv] [--output FILE]
   twap-history [--address 0x...] [--symbols BTC,ETH] [--status active,finished,stopped,terminated,error] [--side buy|sell] [--twap-id 123] [--hours 24 | --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json | --csv] [--output FILE]
   twap-fills [--address 0x...] [--symbols BTC,ETH] [--side buy|sell] [--twap-id 123] [--hours 168 | --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json | --csv] [--output FILE]
+  discover [--category stocks,commodities] [--search TEXT] [--dexes main,xyz] [--sort volume|oi|change|funding|symbol] [--min-volume 0] [--limit 50] [--summary] [--json | --csv] [--output FILE]
   order-status <ORDER_ID|CLIENT_ORDER_ID> [--address 0x...] [--json | --csv] [--output FILE]
 
 MARKET INTELLIGENCE COMMANDS (no key required, v0.2.0)
@@ -107,6 +110,8 @@ interface ParsedArgs {
 }
 
 const VALUE_FLAGS = new Set([
+  "category",
+  "search",
   "twap-id",
   "status",
   "notional",
@@ -198,6 +203,7 @@ function getNumberFlag(flags: Map<string, string | boolean>, key: string, fallba
 }
 
 const BOOLEAN_FLAGS = new Set([
+  "summary",
   "oldest-first",
   "help",
   "version",
@@ -215,6 +221,7 @@ const BOOLEAN_FLAGS = new Set([
 ]);
 
 const COMMAND_FLAGS: Record<string, readonly string[]> = {
+  discover: ["category", "search", "dexes", "sort", "min-volume", "limit", "summary", "output"],
   "twap-history": ["address", "symbols", "status", "side", "twap-id", "hours", "start", "end", "limit", "oldest-first", "output"],
   "twap-fills": ["address", "symbols", "side", "twap-id", "hours", "start", "end", "limit", "oldest-first", "output"],
   "order-history": ["address", "symbols", "status", "side", "hours", "start", "end", "limit", "oldest-first", "output"],
@@ -292,8 +299,8 @@ function validateNewCommandArgs(
     }
     if (value === true) throw new UsageError(`--${key} requires a value.`);
   }
-  if (flags.has("csv") && command !== "twap-history" && command !== "twap-fills" && command !== "order-history" && command !== "order-status" && command !== "candles" && command !== "funding-history" && command !== "portfolio" && command !== "ledger" && command !== "margin" && command !== "margin-account") {
-      throw new UsageError('--csv is only supported by "candles", "funding-history", "portfolio", "ledger", "margin", "margin-account", "order-history", "order-status", "twap-history" and "twap-fills".');
+  if (flags.has("csv") && command !== "discover" && command !== "twap-history" && command !== "twap-fills" && command !== "order-history" && command !== "order-status" && command !== "candles" && command !== "funding-history" && command !== "portfolio" && command !== "ledger" && command !== "margin" && command !== "margin-account") {
+      throw new UsageError('--csv is only supported by "candles", "funding-history", "portfolio", "ledger", "margin", "margin-account", "order-history", "order-status", "twap-history", "twap-fills" and "discover".');
   }
   const maxPositionals = command === "order-status" || command === "margin" || command === "imbalance" || command === "candles" || command === "funding-history" ? 2 : 1;
   if (positionals.length > maxPositionals) {
@@ -420,6 +427,47 @@ async function main(): Promise<void> {
   const client = createClient({ testnet });
 
   switch (command) {
+    case "discover": {
+      try {
+        if (flags.has("live")) throw new UsageError('"discover" is read-only and does not support --live.');
+        const asCsv = flags.has("csv");
+        if (asCsv && asJson) throw new UsageError("Use either --json or --csv, not both.");
+        const sort = (getStringFlag(flags, "sort") ?? "volume").toLowerCase();
+        if (!isDiscoverSort(sort)) throw new UsageError("--sort must be one of volume, oi, change, funding, symbol.");
+        const rawDexes = getStringFlag(flags, "dexes");
+        const result = await fetchMarketDiscovery(new RestClient({ testnet }), {
+          category: getStringFlag(flags, "category"),
+          search: getStringFlag(flags, "search"),
+          dexes: rawDexes === undefined ? undefined : rawDexes.split(",").map((d) => d.trim()),
+          sort,
+          minVolume: getNonNegativeFlag(flags, "min-volume", 0),
+          limit: getIntFlag(flags, "limit", 50, 10000),
+        });
+        for (const warning of result.warnings) console.error("Warning: " + warning);
+        if (result.warnings.some((w) => !w.startsWith("No active markets found in category "))) process.exitCode = 2;
+        const summary = flags.has("summary");
+        const display = (value: number | null, suffix = ""): string => value === null ? "-" : value.toFixed(2) + suffix;
+        let output: string;
+        if (asJson) {
+          output = JSON.stringify(summary ? { capturedAt: result.capturedAt, totalMatched: result.totalMatched, categories: result.categories, warnings: result.warnings } : result, null, 2);
+        } else if (asCsv) {
+          output = discoveryToCsv(summary ? result.categories : result.markets);
+        } else if (summary) {
+          output = renderTable(["CATEGORY", "MARKETS", "24H VOLUME", "OPEN INTEREST", "UP", "DOWN", "MEDIAN 24H"],
+            result.categories.map((c) => [c.category, String(c.markets), formatUsd(c.volume24hUsd), formatUsd(c.openInterestUsd), String(c.advancing), String(c.declining), display(c.medianChange24hPercent, "%")]));
+        } else {
+          output = renderTable(["SYMBOL", "NAME", "CATEGORY", "MARK PRICE", "24H CHANGE", "24H VOLUME", "OPEN INTEREST", "HOURLY FUNDING"],
+            result.markets.map((m) => [m.symbol, m.displayName, m.category, m.markPrice === null ? "-" : formatPrice(m.markPrice), display(m.change24hPercent, "%"), m.volume24hUsd === null ? "-" : formatUsd(m.volume24hUsd), m.openInterestUsd === null ? "-" : formatUsd(m.openInterestUsd), m.fundingRate === null ? "-" : (m.fundingRate * 100).toFixed(5) + "%"]));
+        }
+        const destination = getStringFlag(flags, "output");
+        if (destination) await writeFile(destination, output + String.fromCharCode(10), { flag: "wx", mode: 0o600 });
+        else console.log(output);
+      } catch (error) {
+        if (error instanceof DiscoverInputError) throw new UsageError(error.message);
+        throw error;
+      }
+      return;
+    }
     case "order-history":
     case "order-status": {
       try {
