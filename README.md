@@ -418,6 +418,25 @@ Both commands read public account data through [`@siebly/hyperliquid-api`](https
 
 Output files are created with private permissions and never overwrite an existing file. If some data cannot be read, both commands print the available results, write warnings to standard error and exit with code 1. Check that `complete` is `true` in JSON output before importing a report. The library exports `fetchAccountPerformance()`, `fetchFundingPayments()` and `accountHistoryToCsv()`. See the [Hyperliquid portfolio API guide](https://docs.siebly.com/hyperliquid/guides/hyperliquid-portfolio-api.html) and the [Hyperliquid funding rate API guide](https://docs.siebly.com/hyperliquid/guides/hyperliquid-funding-rate-api.html).
 
+### `vwap`: daily, weekly, monthly and anchored VWAP
+
+```sh
+# Compare several markets and VWAP periods
+hyperliquid-cli vwap --symbols BTC,ETH,HYPE/USDC --modes daily,weekly,monthly
+
+# VWAP anchored to a UTC time, exported for every candle
+hyperliquid-cli vwap BTC --modes anchored --anchor 2026-12-01 --interval 1h --end 2026-12-03 --csv
+
+# Rolling and daily VWAP, with the final value of each period
+hyperliquid-cli vwap SOL --modes daily,rolling --window 24 --summary --json
+```
+
+Supports up to five perpetual, Spot or HIP-3 markets. Daily periods reset at 00:00 UTC, weekly periods on Monday and monthly periods on the first day of the month. The default is daily VWAP for the current day and the previous two days. Monthly VWAP defaults to the current month. `--modes all` includes daily, weekly, monthly and rolling VWAP, plus anchored VWAP when `--anchor` is set.
+
+VWAP uses the typical price of each closed candle unless `--source close` or `--source ohlc4` is selected. `--bands` sets standard deviation multipliers and defaults to 1 and 2. `--end` is exclusive. CSV contains every candle by default, or one row per period with `--summary`. Use `--series --json` to include every calculated candle in JSON. The command uses only public market data.
+
+The `fetchVwap()`, `planVwap()`, `buildVwap()` and `vwapToCsv()` functions are exported by the library.
+
 ## Order & leverage commands (dry-run by default)
 
 Every mutating command runs in **dry-run mode** unless `--live` is passed. It resolves the Hyperliquid asset index, checks the live mid price, validates `--max-notional`, and prints the typed request without signing or broadcasting:

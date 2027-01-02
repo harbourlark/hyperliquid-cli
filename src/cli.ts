@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { describeError } from "./errors.js";
 import { RestClient, type OrderSide } from "@siebly/hyperliquid-api";
+import { fetchVwap, parseVwapOptions, planVwap, vwapToCsv, VwapInputError } from "./vwap.js";
+import { resolveSymbol as resolveVwapSymbol } from "./symbols.js";
 import { lstat, readFile, writeFile } from "node:fs/promises";
 import { fetchWalletPortfolio, normaliseWalletAddress, PortfolioInputError, walletPortfolioToCsv, type WalletPortfolio } from "./portfolio.js";
 import { createWalletSnapshotReader } from "./portfolio-stream.js";
@@ -79,6 +81,7 @@ PUBLIC MARKET COMMANDS (no key required)
   order-status <ORDER_ID|CLIENT_ORDER_ID> [--address 0x...] [--json | --csv] [--output FILE]
 
 MARKET INTELLIGENCE COMMANDS (no key required, v0.2.0)
+  vwap [SYMBOL] [--symbols BTC,ETH,HYPE/USDC] [--modes daily,weekly,monthly,anchored,rolling|all] [--interval 15m] [--periods 3] [--anchor DATE] [--window 20] [--count 100] [--bands 1,2] [--source typical|close|ohlc4] [--end DATE] [--summary | --series] [--json | --csv] [--output FILE]
   imbalance <SYMBOL> [--depth 20] [--bands 0.1,0.5,1]
   funding [--side both|positive|negative] [--limit 20] [--min-volume 0] [--min-annualised 0]
   screener [--sort volume|oi|turnover|change|funding|premium] [--limit 20] [--min-volume 0] [--min-oi 0] [--min-change 0]
@@ -117,7 +120,7 @@ interface ParsedArgs {
   flags: Map<string, string | boolean>;
 }
 
-const VALUE_FLAGS = new Set(["period", "scope",
+const VALUE_FLAGS = new Set(["modes", "periods", "anchor", "window", "count", "source","period", "scope",
   "category",
   "search",
   "twap-id",
@@ -229,6 +232,7 @@ const BOOLEAN_FLAGS = new Set(["series",
 ]);
 
 const COMMAND_FLAGS: Record<string, readonly string[]> = {
+  vwap: ["symbols", "modes", "interval", "periods", "anchor", "window", "count", "bands", "source", "end", "summary", "series", "output"],
   "account-performance": ["address", "period", "scope", "output"],
   "funding-payments": ["address", "hours", "start", "end", "symbols", "direction", "group", "max-pages", "limit", "output"],
   discover: ["category", "search", "dexes", "sort", "min-volume", "limit", "summary", "output"],
@@ -309,10 +313,10 @@ function validateNewCommandArgs(
     }
     if (value === true) throw new UsageError(`--${key} requires a value.`);
   }
-  if (flags.has("csv") && command !== "account-performance" && command !== "funding-payments" && command !== "discover" && command !== "twap-history" && command !== "twap-fills" && command !== "order-history" && command !== "order-status" && command !== "candles" && command !== "funding-history" && command !== "portfolio" && command !== "ledger" && command !== "margin" && command !== "margin-account") {
+  if (flags.has("csv") && command !== "vwap" && command !== "account-performance" && command !== "funding-payments" && command !== "discover" && command !== "twap-history" && command !== "twap-fills" && command !== "order-history" && command !== "order-status" && command !== "candles" && command !== "funding-history" && command !== "portfolio" && command !== "ledger" && command !== "margin" && command !== "margin-account") {
       throw new UsageError('--csv is only supported by "candles", "funding-history", "portfolio", "ledger", "margin", "margin-account", "order-history", "order-status", "twap-history", "twap-fills", "discover", "account-performance" and "funding-payments".');
   }
-  const maxPositionals = command === "order-status" || command === "margin" || command === "imbalance" || command === "candles" || command === "funding-history" ? 2 : 1;
+  const maxPositionals = command === "vwap" ? 2 : command === "order-status" || command === "margin" || command === "imbalance" || command === "candles" || command === "funding-history" ? 2 : 1;
   if (positionals.length > maxPositionals) {
     throw new UsageError(`Unexpected argument "${positionals[maxPositionals]}" for "${command}".`);
   }
@@ -595,6 +599,79 @@ async function main(): Promise<void> {
   const client = createClient({ testnet });
 
   switch (command) {
+    case "vwap": {
+      try {
+        if (flags.has("live")) throw new UsageError('"vwap" is read-only and does not support --live.');
+        const asCsv = flags.has("csv");
+        if (asCsv && asJson) throw new UsageError("Use either --json or --csv, not both.");
+        if (positionals[1] !== undefined && flags.has("symbols")) {
+          throw new UsageError("Use either a positional symbol or --symbols, not both.");
+        }
+        if (flags.has("summary") && flags.has("series")) {
+          throw new UsageError("Use either --summary or --series, not both.");
+        }
+        const options = parseVwapOptions(
+          (name) => getStringFlag(flags, name),
+          [positionals[1] ?? "BTC"],
+        );
+        planVwap(options);
+        const publicClient = new RestClient({ testnet });
+        const report = await fetchVwap(
+          publicClient,
+          async (symbol) => (await resolveVwapSymbol(publicClient, symbol)).canonicalName,
+          options,
+        );
+        for (const warning of report.warnings) console.error("Warning: " + warning);
+        if (report.markets.every((m) => m.status === "error")) process.exitCode = 1;
+        else if (report.warnings.length) process.exitCode = 2;
+        const series = flags.has("series");
+        const price = (v: number | null): string => v === null ? "-" : formatPrice(v);
+        let output: string;
+        if (asJson) {
+          output = JSON.stringify(series ? report : {
+            ...report,
+            markets: report.markets.map((m) => ({
+              ...m,
+              series: m.series.map(({ points, ...rest }) => ({ ...rest, pointCount: points.length })),
+            })),
+          }, null, 2);
+        } else if (asCsv) {
+          output = vwapToCsv(report, flags.has("summary"));
+        } else if (series || flags.has("summary")) {
+          const summary = flags.has("summary");
+          output = renderTable(
+            ["SYMBOL", "MODE", "START (UTC)", "CANDLE (UTC)", "CLOSE", "VWAP", "DEVIATION", "CROSS", "MISSING"],
+            report.markets.flatMap((m) => m.series.flatMap((s) =>
+              (summary ? (s.mode === "rolling" ? (s.latest ? [s.latest] : []) : s.periods) : s.points)
+                .map((p) => [
+                  (m.symbol.startsWith("@") && m.symbol !== m.requestedSymbol ? m.requestedSymbol + " (" + m.symbol + ")" : m.symbol), s.mode, p.periodStart, p.time, price(p.close), price(p.vwap),
+                  price(p.standardDeviation), p.cross ?? "-", String(p.missingCandles),
+                ]))),
+          );
+        } else {
+          output = "VWAP, " + report.interval + " candles, ending " + report.endTime + String.fromCharCode(10) + renderTable(
+            ["SYMBOL", "MODE", "CANDLE (UTC)", "CLOSE", "VWAP", "DISTANCE", "BANDS", "LAST CROSS"],
+            report.markets.flatMap((m) => m.series.map((s) => {
+              const p = s.latest;
+              const cross = s.crosses.at(-1);
+              return [
+                (m.symbol.startsWith("@") && m.symbol !== m.requestedSymbol ? m.requestedSymbol + " (" + m.symbol + ")" : m.symbol), s.mode, p?.time ?? "-", price(p?.close ?? null), price(p?.vwap ?? null),
+                p?.distancePercent == null ? "-" : p.distancePercent.toFixed(2) + "%",
+                p ? p.bands.map((b) => b.multiplier + ": " + price(b.lower) + " / " + price(b.upper)).join("; ") : "-",
+                cross ? cross.direction + " " + cross.time : "-",
+              ];
+            })),
+          );
+        }
+        const destination = getStringFlag(flags, "output");
+        if (destination) await writeFile(destination, output + String.fromCharCode(10), { flag: "wx", mode: 0o600 });
+        else console.log(output.trimEnd());
+      } catch (error) {
+        if (error instanceof VwapInputError) throw new UsageError(error.message);
+        throw error;
+      }
+      return;
+    }
     case "discover": {
       try {
         if (flags.has("live")) throw new UsageError('"discover" is read-only and does not support --live.');
