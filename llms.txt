@@ -56,3 +56,7 @@ Public market data requires no API keys. Whenever authenticated exchange API key
 ## Account ledger
 
 - `node dist/cli.js ledger --address 0x... --subaccounts --consolidate --json` reads deposits, withdrawals and transfers. Use `--group day` for daily totals. Library: `fetchLedger()`.
+
+## Historical account performance and funding payments
+- `node dist/cli.js account-performance --address 0x... --subaccounts --scope both --series --json` reads historical account value, PnL and drawdowns. Library: `fetchAccountPerformance()`.
+- `node dist/cli.js funding-payments --address 0x... --hours 168 --group market --json` reads paginated funding payments for an account. Library: `fetchFundingPayments()`.

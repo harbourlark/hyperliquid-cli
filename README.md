@@ -165,6 +165,8 @@ npm run smoke
 | `twap-history` | `[--address 0x...] [--symbols BTC,ETH] [--status active] [--side buy\|sell] [--twap-id 123] [--hours 24 \| --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json \| --csv] [--output FILE]` | No (address only) | Read and export TWAP orders and execution progress |
 | `twap-fills` | `[--address 0x...] [--symbols BTC,ETH] [--side buy\|sell] [--twap-id 123] [--hours 168 \| --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json \| --csv] [--output FILE]` | No (address only) | Read and export paginated TWAP execution fills |
 | `discover` | `[--category stocks,commodities] [--search TEXT] [--dexes main,xyz] [--sort volume\|oi\|change\|funding\|symbol] [--min-volume 0] [--limit 50] [--summary] [--json \| --csv] [--output FILE]` | No | Discover perpetual markets by asset category, company name or keyword |
+| `account-performance` | `[--address 0x...,0x...] [--subaccounts] [--period day,week,month,all-time] [--scope combined\|perpetuals\|both] [--series] [--json \| --csv] [--output FILE]` | No (address only) | Read and export historical account value, PnL and drawdowns |
+| `funding-payments` | `[--address 0x...,0x...] [--subaccounts] [--symbols BTC,ETH] [--direction received\|paid] [--hours 168 \| --start DATE] [--end DATE] [--group market\|day\|month\|account] [--summary] [--max-pages 30] [--limit 30] [--json \| --csv] [--output FILE]` | No (address only) | Read, filter and export account funding payments |
 | `fills` | `[--address 0x...] [--limit 20]` | No (address only) | List recent fills for an address |
 | `limit` | `<SYMBOL> <buy\|sell> <SIZE> <PRICE> [--tif GTC\|IOC] [--post-only] [--reduce-only] [--cloid 0x...] [--max-notional 1000] [--live]` | Only with `--live` | Preview or place a limit order |
 | `market` | `<SYMBOL> <buy\|sell> <SIZE> [--slippage 0.01] [--reduce-only] [--cloid 0x...] [--max-notional 1000] [--live]` | Only with `--live` | Preview or place an IOC market order with slippage protection |
@@ -396,6 +398,25 @@ hyperliquid-cli discover --category preipo --csv --output preipo.csv
 `discover` reads active perpetual markets from the main DEX and every HIP-3 DEX without credentials. It groups them by the categories reported by Hyperliquid, such as crypto, stocks, commodities, indices, FX and pre-IPO companies. Search matches the symbol, display name, category and keywords. The default DEX is classified as crypto when Hyperliquid provides no category; HIP-3 markets without a category appear as `uncategorised`.
 
 Use `--summary` for market counts, 24-hour volume, open interest and advancing and declining markets in each category. Summaries include every matching market before `--limit` is applied. Funding sorting uses the absolute hourly funding rate. If some DEXs cannot be read, the command prints the available results and exits with code 2. The library exports `fetchMarketDiscovery()` and `discoveryToCsv()`. See the [Hyperliquid HIP-3 API guide](https://docs.siebly.com/hyperliquid/guides/hyperliquid-hip3-api.html).
+
+### `account-performance` and `funding-payments`: historical account data
+
+```sh
+hyperliquid-cli account-performance --address 0x...
+hyperliquid-cli account-performance --address 0x...,0x... --subaccounts --scope both --period week,month --json
+hyperliquid-cli account-performance --address 0x... --period month --series --csv --output performance.csv
+hyperliquid-cli funding-payments --address 0x... --hours 168 --group market
+hyperliquid-cli funding-payments --address 0x... --subaccounts --start 2026-12-01 --end 2026-12-08 --group day --json
+hyperliquid-cli funding-payments --address 0x... --symbols BTC,xyz:TSLA --direction paid --csv --output funding.csv
+```
+
+Both commands read public account data through [`@siebly/hyperliquid-api`](https://github.com/sieblyio/hyperliquid-api). Pass one or more comma-separated public addresses to `--address`, or set `HYPERLIQUID_ACCOUNT_ADDRESS`. Add `--subaccounts` to include subaccounts, or `--testnet` to query Testnet.
+
+`account-performance` compares the account over the last day, week, month and all time. By default it reads the combined account; use `--scope perpetuals` for perpetual accounts only, or `--scope both` for both. The value change includes deposits and withdrawals, while the PnL series reported by Hyperliquid measures trading results. Maximum PnL drawdown is the largest decline, in USDC, from a previous peak in the sampled PnL series. The actual decline between samples may be larger. Add `--series` to export every returned sample; a missing value means Hyperliquid returned no point for that series at that timestamp. Totals across several accounts include only accounts with both value and PnL data, and their sampling times can differ.
+
+`funding-payments` downloads the funding paid or received by an account over the last seven days by default. Positive amounts were received and negative amounts were paid, in USDC. It follows further pages automatically and removes overlapping records at page boundaries. Use `--max-pages` to change the limit of 30 pages per account. The `funding-history` command reads market funding rates instead. Group payments by market, UTC day, UTC month or account with `--group`, or omit individual entries and group by market with `--summary`. Symbol and direction filters apply before totals are calculated.
+
+Output files are created with private permissions and never overwrite an existing file. If some data cannot be read, both commands print the available results, write warnings to standard error and exit with code 1. Check that `complete` is `true` in JSON output before importing a report. The library exports `fetchAccountPerformance()`, `fetchFundingPayments()` and `accountHistoryToCsv()`. See the [Hyperliquid portfolio API guide](https://docs.siebly.com/hyperliquid/guides/hyperliquid-portfolio-api.html) and the [Hyperliquid funding rate API guide](https://docs.siebly.com/hyperliquid/guides/hyperliquid-funding-rate-api.html).
 
 ## Order & leverage commands (dry-run by default)
 

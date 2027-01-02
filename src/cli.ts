@@ -48,6 +48,12 @@ import { accountMarginRows, marginReportRows, marginToCsv, type MarginCsvRow } f
 import { fetchTwapHistory, fetchTwapFills, twapToCsv, TwapInputError } from "./twap.js";
 import { fetchOrderHistory, fetchOrderStatus, orderHistoryToCsv, OrderHistoryInputError } from "./order-history.js";
 
+import {
+  AccountHistoryInputError, accountHistoryToCsv, fetchAccountPerformance, fetchFundingPayments,
+  isAccountPeriod, parseFundingPaymentsRange,
+  type AccountPerformanceReport, type AccountPeriod, type FundingPaymentDirection,
+  type FundingPaymentGroup, type FundingPaymentsReport,
+} from "./account-history.js";
 import { fetchMarketDiscovery, discoveryToCsv, isDiscoverSort, DiscoverInputError } from "./discover.js";
 
 const VERSION = "0.2.0";
@@ -68,6 +74,8 @@ PUBLIC MARKET COMMANDS (no key required)
   twap-history [--address 0x...] [--symbols BTC,ETH] [--status active,finished,stopped,terminated,error] [--side buy|sell] [--twap-id 123] [--hours 24 | --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json | --csv] [--output FILE]
   twap-fills [--address 0x...] [--symbols BTC,ETH] [--side buy|sell] [--twap-id 123] [--hours 168 | --start DATE] [--end DATE] [--limit 50] [--oldest-first] [--json | --csv] [--output FILE]
   discover [--category stocks,commodities] [--search TEXT] [--dexes main,xyz] [--sort volume|oi|change|funding|symbol] [--min-volume 0] [--limit 50] [--summary] [--json | --csv] [--output FILE]
+  account-performance [--address 0x...,0x...] [--subaccounts] [--period day,week,month,all-time] [--scope combined|perpetuals|both] [--series] [--json | --csv] [--output FILE]
+  funding-payments [--address 0x...,0x...] [--subaccounts] [--symbols BTC,ETH] [--direction received|paid] [--hours 168 | --start DATE] [--end DATE] [--group market|day|month|account] [--summary] [--max-pages 30] [--limit 30] [--json | --csv] [--output FILE]
   order-status <ORDER_ID|CLIENT_ORDER_ID> [--address 0x...] [--json | --csv] [--output FILE]
 
 MARKET INTELLIGENCE COMMANDS (no key required, v0.2.0)
@@ -109,7 +117,7 @@ interface ParsedArgs {
   flags: Map<string, string | boolean>;
 }
 
-const VALUE_FLAGS = new Set([
+const VALUE_FLAGS = new Set(["period", "scope",
   "category",
   "search",
   "twap-id",
@@ -202,7 +210,7 @@ function getNumberFlag(flags: Map<string, string | boolean>, key: string, fallba
   return num;
 }
 
-const BOOLEAN_FLAGS = new Set([
+const BOOLEAN_FLAGS = new Set(["series",
   "summary",
   "oldest-first",
   "help",
@@ -221,6 +229,8 @@ const BOOLEAN_FLAGS = new Set([
 ]);
 
 const COMMAND_FLAGS: Record<string, readonly string[]> = {
+  "account-performance": ["address", "period", "scope", "output"],
+  "funding-payments": ["address", "hours", "start", "end", "symbols", "direction", "group", "max-pages", "limit", "output"],
   discover: ["category", "search", "dexes", "sort", "min-volume", "limit", "summary", "output"],
   "twap-history": ["address", "symbols", "status", "side", "twap-id", "hours", "start", "end", "limit", "oldest-first", "output"],
   "twap-fills": ["address", "symbols", "side", "twap-id", "hours", "start", "end", "limit", "oldest-first", "output"],
@@ -299,8 +309,8 @@ function validateNewCommandArgs(
     }
     if (value === true) throw new UsageError(`--${key} requires a value.`);
   }
-  if (flags.has("csv") && command !== "discover" && command !== "twap-history" && command !== "twap-fills" && command !== "order-history" && command !== "order-status" && command !== "candles" && command !== "funding-history" && command !== "portfolio" && command !== "ledger" && command !== "margin" && command !== "margin-account") {
-      throw new UsageError('--csv is only supported by "candles", "funding-history", "portfolio", "ledger", "margin", "margin-account", "order-history", "order-status", "twap-history", "twap-fills" and "discover".');
+  if (flags.has("csv") && command !== "account-performance" && command !== "funding-payments" && command !== "discover" && command !== "twap-history" && command !== "twap-fills" && command !== "order-history" && command !== "order-status" && command !== "candles" && command !== "funding-history" && command !== "portfolio" && command !== "ledger" && command !== "margin" && command !== "margin-account") {
+      throw new UsageError('--csv is only supported by "candles", "funding-history", "portfolio", "ledger", "margin", "margin-account", "order-history", "order-status", "twap-history", "twap-fills", "discover", "account-performance" and "funding-payments".');
   }
   const maxPositionals = command === "order-status" || command === "margin" || command === "imbalance" || command === "candles" || command === "funding-history" ? 2 : 1;
   if (positionals.length > maxPositionals) {
@@ -423,6 +433,164 @@ async function main(): Promise<void> {
     return;
   }
 
+
+  if (command === "account-performance" || command === "funding-payments") {
+    try {
+      const performanceFlags = ["help", "version", "json", "csv", "testnet", "subaccounts", "series", "address", "period", "scope", "output"];
+      const paymentFlags = ["help", "version", "json", "csv", "testnet", "subaccounts", "summary", "address", "hours", "start", "end", "symbols", "direction", "group", "max-pages", "limit", "output"];
+      const allowed = command === "account-performance" ? performanceFlags : paymentFlags;
+      for (const key of flags.keys()) {
+        if (!allowed.includes(key)) throw new UsageError('Unsupported flag --' + key + ' for "' + command + '". This command is read-only.');
+      }
+      if (positionals.length > 1) throw new UsageError('Unexpected argument "' + positionals[1] + '" for "' + command + '".');
+      const asCsv = flags.has("csv");
+      if (asCsv && asJson) throw new UsageError("Use either --json or --csv, not both.");
+      const list = (key: string): string[] | undefined => {
+        const raw = getStringFlag(flags, key);
+        if (raw === undefined) return undefined;
+        const items = raw.split(",").map((v) => v.trim());
+        if (items.some((v) => !v)) throw new UsageError("--" + key + " must contain non-empty comma-separated values.");
+        return items;
+      };
+      const configured = process.env.HYPERLIQUID_ACCOUNT_ADDRESS?.trim();
+      const addresses = list("address") ?? (configured ? [configured] : undefined);
+      if (!addresses) throw new UsageError("Provide --address 0x... or set HYPERLIQUID_ACCOUNT_ADDRESS.");
+      for (const address of addresses) {
+        try {
+          normaliseWalletAddress(address);
+        } catch {
+          throw new UsageError("Invalid Hyperliquid address: " + address);
+        }
+      }
+      const destination = getStringFlag(flags, "output");
+      if (destination !== undefined) {
+        if (!destination.trim()) throw new UsageError("--output requires a file path.");
+        try {
+          await lstat(destination);
+          throw new UsageError("Output file already exists: " + destination + ". Choose another path or remove the existing file first.");
+        } catch (error) {
+          if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+        }
+      }
+      const publicClient = new RestClient({ testnet });
+      let report: AccountPerformanceReport | FundingPaymentsReport;
+      let content: string;
+      if (command === "account-performance") {
+        const periods = list("period");
+        const selected: AccountPeriod[] = [];
+        for (const period of periods ?? []) {
+          if (!isAccountPeriod(period)) throw new UsageError("--period must be a comma-separated list of day, week, month, all-time.");
+          selected.push(period);
+        }
+        const scope = getStringFlag(flags, "scope") ?? "combined";
+        if (scope !== "combined" && scope !== "perpetuals" && scope !== "both") {
+          throw new UsageError("--scope must be combined, perpetuals or both.");
+        }
+        const result = await fetchAccountPerformance(publicClient, {
+          addresses,
+          includeSubaccounts: flags.has("subaccounts"),
+          periods: periods ? selected : undefined,
+          scopes: scope === "both" ? ["combined", "perpetuals"] : [scope],
+        });
+        report = result;
+        const series = flags.has("series");
+        const n = (value: number | null): string => value === null ? "-" : formatNum(value);
+        if (asJson) {
+          const { series: points, ...summary } = result;
+          content = JSON.stringify(series ? result : summary, null, 2);
+        } else if (asCsv) {
+          content = series
+            ? accountHistoryToCsv(result.series, ["account", "period", "scope", "time", "accountValue", "pnl"])
+            : accountHistoryToCsv(result.summaries, ["account", "period", "scope", "startTime", "endTime", "startValue", "endValue", "minValue", "maxValue", "valueChange", "pnl", "maxPnlDrawdown", "drawdownPeakTime", "drawdownTroughTime", "volume"]);
+        } else if (series) {
+          content = renderTable(
+            ["ACCOUNT", "PERIOD", "SCOPE", "TIME (UTC)", "ACCOUNT VALUE", "PNL"],
+            result.series.map((r) => [r.account, r.period, r.scope, r.time, n(r.accountValue), n(r.pnl)]),
+          );
+        } else {
+          content = renderTable(
+            ["ACCOUNT", "PERIOD", "SCOPE", "START VALUE", "END VALUE", "VALUE CHANGE", "PNL", "MAX PNL DRAWDOWN", "VOLUME"],
+            result.summaries.map((r) => [r.account, r.period, r.scope, n(r.startValue), n(r.endValue), n(r.valueChange), n(r.pnl), n(r.maxPnlDrawdown), n(r.volume)]),
+          );
+          if (result.accounts.length > 1) {
+            content += "\n\nTotals across accounts\n" + renderTable(
+              ["PERIOD", "SCOPE", "ACCOUNTS", "START VALUE", "END VALUE", "VALUE CHANGE", "PNL", "VOLUME"],
+              result.totals.map((r) => [r.period, r.scope, String(r.accounts), n(r.startValue), n(r.endValue), n(r.valueChange), n(r.pnl), n(r.volume)]),
+            );
+          }
+        }
+      } else {
+        const range = parseFundingPaymentsRange(
+          flags.has("hours") ? getIntFlag(flags, "hours", 168, 87600) : undefined,
+          getStringFlag(flags, "start"),
+          getStringFlag(flags, "end"),
+        );
+        const group = getStringFlag(flags, "group");
+        const groups: readonly string[] = ["market", "day", "month", "account"];
+        if (group !== undefined && !groups.includes(group)) throw new UsageError("--group must be market, day, month or account.");
+        const direction = getStringFlag(flags, "direction");
+        if (direction !== undefined && direction !== "received" && direction !== "paid") {
+          throw new UsageError("--direction must be received or paid.");
+        }
+        const limit = getIntFlag(flags, "limit", 30, 100_000);
+        const summary = flags.has("summary") || group !== undefined;
+        if (summary && flags.has("limit")) throw new UsageError("--limit cannot be used with grouped funding summaries.");
+        const result = await fetchFundingPayments(publicClient, {
+          addresses, ...range,
+          includeSubaccounts: flags.has("subaccounts"),
+          symbols: list("symbols"),
+          direction: direction as FundingPaymentDirection | undefined,
+          group: (group ?? "market") as FundingPaymentGroup,
+          maxPages: getIntFlag(flags, "max-pages", 30, 1000),
+        });
+        report = result;
+        if (asJson) {
+          const { entries: _entries, ...rest } = result;
+          content = JSON.stringify(summary ? rest : result, null, 2);
+        } else if (asCsv) {
+          content = summary
+            ? accountHistoryToCsv(result.summary, ["group", "count", "received", "paid", "net"])
+            : accountHistoryToCsv(result.entries, ["account", "time", "symbol", "positionSize", "fundingRate", "amount", "samples"]);
+        } else {
+          const summaryTable = renderTable(
+            [result.groupBy.toUpperCase(), "PAYMENTS", "RECEIVED (USDC)", "PAID (USDC)", "NET (USDC)"],
+            [...result.summary, result.total].map((r) => [r.group, String(r.count), r.received, r.paid, r.net]),
+          );
+          if (summary) {
+            content = summaryTable;
+          } else {
+            const shown = destination !== undefined && !flags.has("limit") ? result.entries : result.entries.slice(-limit);
+            if (shown.length < result.count) {
+              console.error("Showing the latest " + shown.length + " of " + result.count + " funding payments. Use --json, --csv, --limit or --output for more.");
+            }
+            content = renderTable(
+              ["TIME (UTC)", "ACCOUNT", "SYMBOL", "POSITION SIZE", "FUNDING RATE", "AMOUNT (USDC)"],
+              shown.map((r) => [r.time, r.account, r.symbol, r.positionSize, r.fundingRate, r.amount]),
+            ) + "\n\n" + summaryTable;
+          }
+        }
+      }
+      for (const warning of report.warnings) console.error("Warning: " + warning);
+      if (!report.complete) process.exitCode = 1;
+      const normalisedContent = content.endsWith("\n") ? content : content + "\n";
+      if (destination !== undefined) {
+        try {
+          await writeFile(destination, normalisedContent, { encoding: "utf8", flag: "wx", mode: 0o600 });
+        } catch (error) {
+          if (error instanceof Error && "code" in error && error.code === "EEXIST") {
+            throw new UsageError("Output file already exists: " + destination + ". Choose another path or remove the existing file first.");
+          }
+          throw error;
+        }
+      } else {
+        process.stdout.write(normalisedContent);
+      }
+    } catch (error) {
+      if (error instanceof AccountHistoryInputError) throw new UsageError(error.message);
+      throw error;
+    }
+    return;
+  }
 
   const client = createClient({ testnet });
 

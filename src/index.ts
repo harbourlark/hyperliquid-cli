@@ -98,3 +98,4 @@ export * from "./margin-output.js";
 export * from "./order-history.js";
 export * from "./twap.js";
 export * from "./discover.js";
+export * from "./account-history.js";

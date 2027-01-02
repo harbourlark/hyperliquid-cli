@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added the read-only `account-performance` and `funding-payments` commands and library helpers for historical account value, PnL, drawdowns and paginated account funding payments across accounts and subaccounts, with JSON and CSV exports.
+
 - Added the read-only `discover` command and `fetchMarketDiscovery()` and `discoveryToCsv()` library helpers for searching perpetual markets by category, name and keywords across the main DEX and HIP-3, with category summaries and JSON or CSV exports.
 
 - Added the read-only `twap-history` and `twap-fills` commands and `fetchTwapHistory()`, `fetchTwapFills()` and `twapToCsv()` library helpers for TWAP orders, execution progress and paginated fills, with filters and JSON or CSV exports.
